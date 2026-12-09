@@ -6,7 +6,7 @@ type DocumentoOperacion = { tipoDocumento: TipoDocumento; numeroDocumento: strin
 type Cliente = { id: string; nombres: string; apellidos: string; numeroDocumento: string; tipoDocumento: 'DNI' | 'RUC10'; documentoOperacion?: DocumentoOperacion; empresaOperacion?: { id: string; ruc: string; razonSocial: string } }
 type Fila = { numeroCuota: number; fechaVencimiento: string; capital: string; interes: string; montoCuota: string; saldoRestante: string; estado?: 'PENDIENTE' | 'PAGADA'; estadoVisible?: 'PENDIENTE' | 'VENCIDA' | 'PAGADA' }
 type Cronograma = { cuotaFija: string; montoTotal: string; interesTotal: string; tasaPeriodoPorcentaje: number; avisoRedondeo: string | null; cuotas: Fila[] }
-type Preview = { comprometido: string; disponible: string; cronograma: Cronograma; documentoOperacion: DocumentoOperacion }
+type Preview = { comprometido: string; disponible: string; cronograma: Cronograma; documentoOperacion: DocumentoOperacion; cupoAgencia: { nombre: string; limite: string; comprometido: string; disponible: string } }
 type EstadoPrestamoVisible = 'VIGENTE' | 'MOROSO' | 'EXTRAJUDICIAL' | 'LIQUIDADO'
 type PrestamoLista = { estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; id: string; fechaPrestamo: string; monto: string; plazoMeses: number; cuotaFija: string; estado: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; cliente: { nombres: string; apellidos: string; numeroDocumento: string; tipoDocumento: TipoDocumento }; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string } }
 type Detalle = { estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; importeCuotasVencidasCentimos: number; id: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; monto: string; fechaPrestamo: string; plazoMeses: number; cuotaFija: string; interesTotal: string; montoTotal: string; baseDias: number; diasPeriodo: number; cliente: Cliente; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string }; cuotas: Fila[] }
@@ -419,6 +419,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
             <div><small>Cuota periódica base</small><strong>{moneda(preview.cronograma.cuotaFija)}</strong></div>
             <div><small>Total a pagar</small><strong>{moneda(preview.cronograma.montoTotal)}</strong></div>
           </div>
+          <p className="loan-client-hint">Cupo de {preview.cupoAgencia.nombre}: <strong>{moneda(preview.cupoAgencia.disponible)} disponibles</strong> de {moneda(preview.cupoAgencia.limite)} por sucursal.</p>
           <p className="muted">Préstamo solicitado con {rotuloDocumento(preview.documentoOperacion)}. Intereses totales: {moneda(preview.cronograma.interesTotal)}.</p>
           {preview.cronograma.avisoRedondeo && <p className="identity-warning">{preview.cronograma.avisoRedondeo}</p>}
           <button type="button" className="submit" onClick={() => void confirmar()} disabled={ocupado}>Confirmar y guardar préstamo ✓</button>

@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma.js';
 import { requireAuth } from '../../middleware/require-auth.js';
 import { requireRole } from '../../middleware/require-role.js';
 import { centimosDeMonto, convertirFecha, dinero, generarCronograma, LIMITE_CENTIMOS } from './calculo.js';
+import { evaluarCupoAgencia } from './limite-agencia.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('ASESOR'));
@@ -43,6 +44,28 @@ async function capitalComprometido(clienteId: string, cliente: Pick<typeof prism
   });
   // Sprint 1: sin pagos, se compromete íntegramente el monto de cada préstamo activo.
   return Math.round(Number(resultado._sum.monto ?? 0) * 100);
+}
+
+async function capitalComprometidoAgencia(agenciaId: string, db: Pick<typeof prisma, 'prestamo'>) {
+  const resultado = await db.prestamo.aggregate({
+    where: { agenciaId, estado: 'ACTIVO' }, _sum: { monto: true },
+  });
+  // Sprint 1: capital originalmente otorgado de préstamos activos de ESTA agencia.
+  // No se suma el capital de otras sucursales ni se restan pagos inexistentes.
+  return Math.round(Number(resultado._sum.monto ?? 0) * 100);
+}
+
+function validarCupos(clienteCentimos: number, agenciaCentimos: number, nuevoCentimos: number) {
+  if (clienteCentimos + nuevoCentimos > LIMITE_CENTIMOS) {
+    throw new ReglaNegocioError(409,
+      `El cliente superaría su límite global de S/ 10 000. Disponible: S/ ${dinero(Math.max(0, LIMITE_CENTIMOS - clienteCentimos))}.`);
+  }
+  const cupo = evaluarCupoAgencia(agenciaCentimos, nuevoCentimos);
+  if (cupo.excedeLimite) {
+    throw new ReglaNegocioError(409,
+      `La sucursal alcanzaría el límite de S/ 50 000. Disponible en esta agencia: S/ ${dinero(cupo.disponibleCentimos)}.`);
+  }
+  return cupo;
 }
 
 async function comprobarCliente(clienteId: string, cliente: Pick<typeof prisma, 'prestamo' | 'cliente'>) {
@@ -93,13 +116,25 @@ router.post('/simular', async (req, res, next) => {
     const datos = interpretar(req.body);
     const cliente = await comprobarCliente(datos.clienteId, prisma);
     await validarDocumentoDelPrestamo(cliente, datos, prisma);
-    const comprometido = await capitalComprometido(datos.clienteId, prisma);
+    const trabajador = res.locals.trabajador as { agencia: { id: string; nombre: string } };
+    const [comprometido, comprometidoAgencia] = await Promise.all([
+      capitalComprometido(datos.clienteId, prisma),
+      capitalComprometidoAgencia(trabajador.agencia.id, prisma),
+    ]);
+    const cupoAgencia = validarCupos(comprometido, comprometidoAgencia, datos.montoCentimos);
     const disponible = Math.max(0, LIMITE_CENTIMOS - comprometido);
-    if (datos.montoCentimos > disponible) {
-      throw new ReglaNegocioError(409, `El cliente tiene S/ ${dinero(comprometido)} comprometidos. Disponible: S/ ${dinero(disponible)}.`);
-    }
     const cronograma = generarCronograma(datos.montoCentimos, datos.plazoMeses, datos.fechaPrestamo);
-    res.json({ cliente, documentoOperacion: { tipoDocumento: datos.tipoDocumentoOperacion, numeroDocumento: datos.numeroDocumentoOperacion }, comprometido: dinero(comprometido), disponible: dinero(disponible), cronograma });
+    res.json({
+      cliente,
+      documentoOperacion: { tipoDocumento: datos.tipoDocumentoOperacion, numeroDocumento: datos.numeroDocumentoOperacion },
+      comprometido: dinero(comprometido), disponible: dinero(disponible), cronograma,
+      cupoAgencia: {
+        nombre: trabajador.agencia.nombre,
+        limite: dinero(cupoAgencia.limiteCentimos),
+        comprometido: dinero(cupoAgencia.comprometidoCentimos),
+        disponible: dinero(cupoAgencia.disponibleCentimos),
+      },
+    });
   } catch (e) { responderError(res, next, e); }
 });
 
@@ -110,6 +145,12 @@ router.post('/', async (req, res, next) => {
     const trabajador = res.locals.trabajador as { id: string; agencia: { id: string } };
     // Comprobación y creación dentro de la misma operación transaccional.
     const registrado = await prisma.$transaction(async tx => {
+      // Los candados transaccionales impiden que dos asesores registren
+      // simultáneamente préstamos que sobrepasen el cupo de la misma agencia
+      // o el límite global del mismo cliente entre distintas agencias.
+      // Orden fijo (agencia -> cliente) para reducir riesgo de interbloqueo.
+      await tx.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtext('cupo-agencia'), hashtext(${trabajador.agencia.id}))) AS candado`;
+      await tx.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtext('cupo-cliente'), hashtext(${datos.clienteId}))) AS candado`;
       const cliente = await tx.cliente.findUnique({
         where: { id: datos.clienteId },
         select: { id: true, proveedorIdentidad: true, tipoDocumento: true, numeroDocumento: true },
@@ -117,13 +158,11 @@ router.post('/', async (req, res, next) => {
       if (!cliente?.proveedorIdentidad) throw new ReglaNegocioError(400, 'Cliente no registrado o sin datos del proveedor.');
       // Se valida otra vez al GUARDAR. Nunca confiar solo en la vista previa del navegador.
       await validarDocumentoDelPrestamo(cliente, datos, tx);
-      const { _sum } = await tx.prestamo.aggregate({
-        where: { clienteId: datos.clienteId, estado: 'ACTIVO' }, _sum: { monto: true },
-      });
-      const comprometido = Math.round(Number(_sum.monto ?? 0) * 100);
-      if (comprometido + datos.montoCentimos > LIMITE_CENTIMOS) {
-        throw new ReglaNegocioError(409, `El nuevo préstamo superaría el límite. Disponible: S/ ${dinero(Math.max(0, LIMITE_CENTIMOS - comprometido))}.`);
-      }
+      const [comprometido, comprometidoAgencia] = await Promise.all([
+        capitalComprometido(datos.clienteId, tx),
+        capitalComprometidoAgencia(trabajador.agencia.id, tx),
+      ]);
+      validarCupos(comprometido, comprometidoAgencia, datos.montoCentimos);
       const nuevoPrestamo = await tx.prestamo.create({
         data: {
           clienteId: datos.clienteId,
