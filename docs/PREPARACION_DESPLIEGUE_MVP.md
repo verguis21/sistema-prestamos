@@ -1,5 +1,7 @@
 # Guía de preparación de despliegue — MVP de Préstamos
 
+> Registro histórico del Sprint 1. Para desplegar o exponer la versión actual, usa la [guía de la Actualización 20](ACTUALIZACION_20_CARTERA_COBRANZAS.md).
+
 ## Alcance demostrado para Sprint 1
 
 Registro de trabajadores/autenticación, consulta y registro de clientes con datos de proveedor, registro presencial de préstamos, validación del capital comprometido de S/ 10 000, amortización francesa al 30 % TEA con base anual 360 días y vencimientos cada 30 días, impresión/consulta de cronogramas, búsqueda y paginación.

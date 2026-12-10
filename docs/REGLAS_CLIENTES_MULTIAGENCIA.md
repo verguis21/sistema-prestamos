@@ -1,5 +1,7 @@
 # Cliente único + atención en varias agencias (MVP)
 
+> Registro histórico del MVP. Los permisos de cobranza entre sucursales y las reglas crediticias vigentes están en la [Actualización 20](ACTUALIZACION_20_CARTERA_COBRANZAS.md).
+
 ## Regla aprobada por el equipo
 
 - `Cliente` es **global**: una sola identidad por persona natural, sin crear copias en otras agencias.
