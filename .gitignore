@@ -5,3 +5,8 @@
 **/.env.*
 !**/.env.example
 apps/api/generated/
+
+# Respaldos privados de datos
+backup*.sql
+**/backup*.sql
+supabase/.temp/
