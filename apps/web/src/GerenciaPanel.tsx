@@ -1,3 +1,4 @@
+import { API_BASE } from './api'
 import { useEffect, useState } from 'react'
 
 type Estado = { VIGENTE: number; MOROSO: number; EXTRAJUDICIAL: number; LIQUIDADO: number }
@@ -16,12 +17,17 @@ type Resumen = {
   cuotasVencidas: number
   prestamosPorEstado: Estado
   clientesPorEstado: ClienteEstado
-  pagosRecibidos: null
+  pagosRecibidos: string
+  capitalRecuperado:string
+  interesesCobrados:string
+  moraCobrada:string
+  moraPorCobrar:string
+  pagosPorAgencia:{agencia:string;monto:string}[]
   beneficioNeto: null
   reglaExtrajudicial: string
   nota: string
 }
-const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')
+const API = API_BASE
 const dinero = (v: string) => new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(Number(v))
 const entero = (v: number) => new Intl.NumberFormat('es-PE').format(v)
 
@@ -41,6 +47,7 @@ export default function GerenciaPanel({ token }: { token: string }) {
   useEffect(() => {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 25000)
+    let vigente = true
     async function cargar() {
       setCargando(true); setError('')
       try {
@@ -49,14 +56,22 @@ export default function GerenciaPanel({ token }: { token: string }) {
         })
         const json = await response.json()
         if (!response.ok) throw new Error(json.message ?? 'No se pudo consultar la cartera.')
-        setResumen(json as Resumen)
+        if (vigente) setResumen(json as Resumen)
       } catch (e) {
+        if (!vigente) return
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Error de conexión.')
-        else setError('La consulta tardó demasiado. Comprueba que Render esté activo y vuelve a actualizar.')
-      } finally { clearTimeout(timeout); setCargando(false) }
+        else setError('La consulta tardó demasiado. Vuelve a actualizar las cifras.')
+      } finally {
+        clearTimeout(timeout)
+        if (vigente) setCargando(false)
+      }
     }
     void cargar()
-    return () => { clearTimeout(timeout); controller.abort() }
+    return () => {
+      vigente = false
+      clearTimeout(timeout)
+      controller.abort()
+    }
   }, [token, recargar])
 
   return <section className="gerencia-view">
@@ -71,16 +86,16 @@ export default function GerenciaPanel({ token }: { token: string }) {
     {error && <div className="form-error" role="alert">{error}</div>}
     {!resumen && cargando && <div className="gerencia-loading" role="status">Obteniendo información consolidada…</div>}
     {resumen && <>
-      <p className="gerencia-cutoff">Corte: {new Date(resumen.fechaCorte).toLocaleString('es-PE')} · Datos internos registrados</p>
+      <p className="gerencia-cutoff">Corte: {resumen.fechaCorte} · Datos internos registrados</p>
       <div className="gerencia-grid financial-grid">
         <Metrica principal etiqueta="Capital total colocado" cifra={dinero(resumen.capitalOtorgadoHistorico)} aclaracion="Suma histórica de préstamos otorgados" />
         <Metrica principal etiqueta="Capital pendiente de recuperar" cifra={dinero(resumen.capitalPendienteProgramado)} aclaracion="Capital de cuotas aún no pagadas" />
         <Metrica principal tono="alerta" etiqueta="Cuotas vencidas por cobrar" cifra={dinero(resumen.importeCuotasVencidas)} aclaracion={`${entero(resumen.cuotasVencidas)} cuotas vencidas · capital e intereses`} />
-        <Metrica principal tono="critico" etiqueta="Capital en extrajudicial" cifra={dinero(resumen.capitalPrestamosExtrajudiciales)} aclaracion="Capital pendiente vinculado a cartera extrajudicial" />
+        <Metrica principal tono="critico" etiqueta="Capital en judicial" cifra={dinero(resumen.capitalPrestamosExtrajudiciales)} aclaracion="Capital pendiente vinculado a cartera judicial" />
         <Metrica etiqueta="Capital con atraso" cifra={dinero(resumen.capitalPrestamosMorosos)} aclaracion="Capital pendiente de créditos con cuotas vencidas" tono="alerta" />
         <Metrica etiqueta="Préstamos activos" cifra={entero(resumen.prestamosPorEstado.VIGENTE + resumen.prestamosPorEstado.MOROSO + resumen.prestamosPorEstado.EXTRAJUDICIAL)} aclaracion={`${entero(resumen.prestamosRegistrados)} registrados en total`} />
         <Metrica etiqueta="Clientes morosos" cifra={entero(resumen.clientesPorEstado.MOROSO)} aclaracion="Con cuotas vencidas sin pagar" tono="alerta" />
-        <Metrica etiqueta="Clientes en extrajudicial" cifra={entero(resumen.clientesPorEstado.EXTRAJUDICIAL)} aclaracion="Según regla provisional de 360 días" tono="critico" />
+        <Metrica etiqueta="Clientes judiciales" cifra={entero(resumen.clientesPorEstado.EXTRAJUDICIAL)} aclaracion="Judicial a los 360 días" tono="critico" />
       </div>
       <div className="gerencia-bottom-grid">
         <section className="gerencia-pending">
@@ -89,7 +104,7 @@ export default function GerenciaPanel({ token }: { token: string }) {
           <div className="portfolio-rows">
             <div><span className="portfolio-label"><span className="state-dot ok"/>Al día</span><strong>{entero(resumen.prestamosPorEstado.VIGENTE)}</strong></div>
             <div><span className="portfolio-label"><span className="state-dot warning"/>Con cuotas vencidas</span><strong>{entero(resumen.prestamosPorEstado.MOROSO)}</strong></div>
-            <div><span className="portfolio-label"><span className="state-dot danger"/>Extrajudiciales</span><strong>{entero(resumen.prestamosPorEstado.EXTRAJUDICIAL)}</strong></div>
+            <div><span className="portfolio-label"><span className="state-dot danger"/>Judiciales</span><strong>{entero(resumen.prestamosPorEstado.EXTRAJUDICIAL)}</strong></div>
             <div><span className="portfolio-label"><span className="state-dot neutral"/>Liquidados</span><strong>{entero(resumen.prestamosPorEstado.LIQUIDADO)}</strong></div>
           </div>
         </section>
@@ -97,11 +112,17 @@ export default function GerenciaPanel({ token }: { token: string }) {
           <h2>Proyección y cobranza</h2>
           <div className="finance-detail"><span>Intereses pendientes programados</span><strong>{dinero(resumen.interesesPendientesProgramados)}</strong></div>
           <div className="finance-detail"><span>Capital en cuotas vencidas</span><strong>{dinero(resumen.capitalEnCuotasVencidas)}</strong></div>
-          <div className="finance-detail"><span>Ingresos realmente cobrados</span><strong className="unavailable">Por habilitar</strong></div>
-          <p className="muted metric-footnote">Los intereses programados no representan ganancias cobradas. La utilidad real se mostrará cuando exista registro de pagos e ingresos/gastos.</p>
+          <div className="finance-detail"><span>Total recibido</span><strong>{dinero(resumen.pagosRecibidos)}</strong></div>
+          <div className="finance-detail"><span>Capital recuperado</span><strong>{dinero(resumen.capitalRecuperado)}</strong></div>
+          <div className="finance-detail"><span>Intereses cobrados</span><strong>{dinero(resumen.interesesCobrados)}</strong></div>
+          <div className="finance-detail"><span>Mora cobrada</span><strong>{dinero(resumen.moraCobrada)}</strong></div>
+          <div className="finance-detail"><span>Mora pendiente</span><strong>{dinero(resumen.moraPorCobrar)}</strong></div>
+          <h3>Cobros por sucursal receptora</h3>
+          {resumen.pagosPorAgencia.map(a=><div key={a.agencia} className="finance-detail"><span>{a.agencia}</span><strong>{dinero(a.monto)}</strong></div>)}
+          <p className="muted metric-footnote">Los intereses programados no representan ganancias cobradas. La utilidad neta requiere también registrar los gastos.</p>
         </section>
       </div>
-      <p className="gerencia-disclaimer">{resumen.nota} El criterio extrajudicial sigue pendiente de validación del profesor.</p>
+      <p className="gerencia-disclaimer">{resumen.nota}</p>
     </>}
   </section>
 }

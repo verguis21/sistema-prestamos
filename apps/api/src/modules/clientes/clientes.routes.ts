@@ -59,7 +59,7 @@ router.get("/existente", async (req, res, next) => {
         id: true, tipoDocumento: true, numeroDocumento: true,
         nombres: true, apellidos: true, proveedorIdentidad: true,
         identidadVerificada: true, creadoEn: true,
-        prestamos: { select: { estado: true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true } } } },
+        prestamos: { select: { estado: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true, interes:true, capitalPagado:true, interesPagado:true } } } },
       },
     });
     const { prestamos: prestamosCliente = [], ...datosCliente } = cliente ?? {};
@@ -132,7 +132,7 @@ router.get("/buscar", async (req, res, next) => {
 
   try {
     // RUC 20 es empresa independiente; buscarlo devuelve al representante natural
-    // para mantener su límite global y conservar el RUC en la operación.
+    // para mantener una identidad común y conservar el RUC en la operación.
     if (/^20\d{9}$/.test(q)) {
       const empresa = await prisma.empresa.findUnique({ where: { ruc: q }, include: {
         representante: { select: { id: true, nombres: true, apellidos: true, tipoDocumento: true,
@@ -169,7 +169,7 @@ router.get("/", async (_req, res, next) => {
         id: true, tipoDocumento: true, numeroDocumento: true,
         nombres: true, apellidos: true, proveedorIdentidad: true,
         identidadVerificada: true, creadoEn: true,
-        prestamos: { select: { estado: true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true } } } },
+        prestamos: { select: { estado: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true, interes:true, capitalPagado:true, interesPagado:true } } } },
       },
     });
     const hoy = fechaPeru();

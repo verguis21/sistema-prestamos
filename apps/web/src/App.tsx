@@ -1,3 +1,4 @@
+import { API_BASE } from './api'
 import marcaCreditos from './assets/marca-creditos.svg'
 import { useEffect, useState, type FormEvent } from 'react'
 import './App.css'
@@ -42,7 +43,7 @@ type Consulta = Pick<Cliente, 'tipoDocumento'|'numeroDocumento'|'nombres'|'apell
   requiereRevisionPresencial: true
 }
 
-const API_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')
+const API_URL = API_BASE
 
 // Cada operación tiene un máximo de espera para no dejar bloqueado al asesor.
 // Abortamos la petición del navegador, pero no asumimos que un POST no haya llegado al servidor.
@@ -76,7 +77,7 @@ function App() {
   const [mostrarPassword, setMostrarPassword] = useState(false)
   const [trabajador, setTrabajador] = useState<Trabajador | null>(null)
   const [token, setToken] = useState('')
-  const [vista, setVista] = useState<'inicio' | 'clientes' | 'prestamos' | 'gerencia'>('inicio')
+  const [vista, setVista] = useState<'inicio' | 'clientes' | 'prestamos' | 'gerencia'>('prestamos')
   const [clienteParaPrestamo, setClienteParaPrestamo] = useState<Cliente | null>(null)
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState('')
@@ -105,7 +106,7 @@ function App() {
       const resultado: { trabajador: Trabajador } = await perfil.json()
       setTrabajador(resultado.trabajador)
       setToken(data.token)
-      setVista(resultado.trabajador.rol === 'GERENTE' ? 'gerencia' : 'inicio')
+      setVista(resultado.trabajador.rol === 'GERENTE' ? 'gerencia' : 'prestamos')
       setPassword('')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al conectar con la API.')
@@ -341,10 +342,10 @@ function ClientesPanel({ token, trabajador, onNuevoPrestamo }: { token: string; 
           {mensaje && <div role="status" className="success-notice">{mensaje}</div>}
           {tipoDocumento !== 'RUC20' && clienteExistente && <section className="person-result" aria-label="Cliente existente">
             <span className="status-pill">Cliente registrado</span>
-            {clienteExistente.estadoCliente && <span className={`client-source estado-${clienteExistente.estadoCliente.toLowerCase()}`} style={{marginLeft:8}}>{({VIGENTE:'Vigente',MOROSO:'Moroso',EXTRAJUDICIAL:'Extrajudicial',SIN_DEUDA:'Sin deuda',SIN_PRESTAMOS:'Sin préstamos'} as const)[clienteExistente.estadoCliente]}</span>}
+            {clienteExistente.estadoCliente && <span className={`client-source estado-${clienteExistente.estadoCliente.toLowerCase()}`} style={{marginLeft:8}}>{({VIGENTE:'Vigente',MOROSO:'Moroso',EXTRAJUDICIAL:'Judicial',SIN_DEUDA:'Sin deuda',SIN_PRESTAMOS:'Sin préstamos'} as const)[clienteExistente.estadoCliente]}</span>}
             <h3>{clienteExistente.apellidos}, {clienteExistente.nombres}</h3>
             <p className="muted">Documento consultado: {tipoDocumento} {numeroDocumento}</p>
-            <p className="muted">Ficha principal: {clienteExistente.tipoDocumento} {clienteExistente.numeroDocumento} · Límite único de S/ 10 000.</p>
+            <p className="muted">Ficha principal: {clienteExistente.tipoDocumento} {clienteExistente.numeroDocumento}</p>
             <p className="identity-warning">Esta consulta no genera otro registro. Confirma presencialmente la identidad antes de otorgar crédito.</p>
             <button type="button" className="submit" onClick={() => onNuevoPrestamo({ ...clienteExistente, documentoOperacion: { tipoDocumento: tipoDocumento as TipoDocumento, numeroDocumento } })}>Continuar a nuevo préstamo <span aria-hidden="true">→</span></button>
           </section>}
@@ -362,7 +363,7 @@ function ClientesPanel({ token, trabajador, onNuevoPrestamo }: { token: string; 
           {cargandoLista ? <p className="muted">Cargando...</p> : clientes.length ?
           <div className="client-list">{clientes.map(cliente => <div className="client-row" key={cliente.id}>
             <div><strong>{cliente.apellidos}, {cliente.nombres}</strong><small>{cliente.tipoDocumento === 'DNI' ? 'DNI' : 'RUC 10'} · {cliente.numeroDocumento}</small></div>
-            <span className={`client-source estado-${(cliente.estadoCliente ?? 'SIN_PRESTAMOS').toLowerCase()}`}>{({VIGENTE:'Vigente',MOROSO:'Moroso',EXTRAJUDICIAL:'Extrajudicial',SIN_DEUDA:'Sin deuda',SIN_PRESTAMOS:'Sin préstamos'} as const)[cliente.estadoCliente ?? 'SIN_PRESTAMOS']}</span>
+            <span className={`client-source estado-${(cliente.estadoCliente ?? 'SIN_PRESTAMOS').toLowerCase()}`}>{({VIGENTE:'Vigente',MOROSO:'Moroso',EXTRAJUDICIAL:'Judicial',SIN_DEUDA:'Sin deuda',SIN_PRESTAMOS:'Sin préstamos'} as const)[cliente.estadoCliente ?? 'SIN_PRESTAMOS']}</span>
           </div>)}</div> : <p className="empty-list">Todavía no hay clientes vinculados a esta agencia. Registra un cliente nuevo o completa un préstamo en esta agencia para empezar.</p>}
         </section>
       </div>

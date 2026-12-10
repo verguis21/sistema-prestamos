@@ -24,10 +24,12 @@ test('Vencimientos exactamente cada 30 días, incluso tras febrero', () => {
 
 test('No permite datos fuera de reglas y maneja préstamo mínimo', () => {
   assert.equal(centimosDeMonto('1'), 100);
-  assert.throws(() => centimosDeMonto('10000.01'));
+  assert.equal(centimosDeMonto('10000.01'),1000001);
+  assert.equal(centimosDeMonto('0.01'),1);
+  assert.throws(() => centimosDeMonto('0'));
   assert.throws(() => centimosDeMonto('1.001'));
   assert.throws(() => generarCronograma(100, 0, '2026-10-16'));
-  assert.throws(() => generarCronograma(100, 61, '2026-10-16'));
+  assert.equal(generarCronograma(100, 61, '2026-10-16').cuotas.length,61);
   assert.throws(() => convertirFecha('2026-02-30'));
   assert.equal(generarCronograma(100, 12, '2026-10-16').cuotas.at(-1)?.saldoRestante, '0.00');
   const minimo = generarCronograma(100, 60, '2026-10-16');

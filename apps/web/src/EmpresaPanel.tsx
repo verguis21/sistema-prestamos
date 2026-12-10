@@ -1,10 +1,11 @@
+import { API_BASE } from './api'
 import { useState, type FormEvent } from 'react'
 
 type Empresa = { id: string; ruc: string; razonSocial: string; estadoSunat: string | null }
 type Representante = { id: string; nombres: string; apellidos: string; tipoDocumento: 'DNI' | 'RUC10'; numeroDocumento: string; proveedorIdentidad?: string | null }
 type ConsultaEmpresa = { ruc: string; razonSocial: string; estadoRuc: string | null; condicionRuc: string | null }
 type RepresentanteHallado = { dni: string | null; nombreCompleto: string; cargo: string | null; fechaDesde: string | null }
-const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')
+const BASE = API_BASE
 export default function EmpresaPanel({ token, onNuevoPrestamo }: { token: string; onNuevoPrestamo: (cliente: Representante & { empresaOperacion: { id: string; ruc: string; razonSocial: string }; documentoOperacion: { tipoDocumento: 'RUC20'; numeroDocumento: string; empresaId: string } }) => void }) {
   const [ruc, setRuc] = useState('')
   const [dni, setDni] = useState('')
@@ -118,7 +119,7 @@ export default function EmpresaPanel({ token, onNuevoPrestamo }: { token: string
       <h3>{empresa.razonSocial}</h3>
       <p className="muted">RUC 20 {empresa.ruc}</p>
       <div className="empresa-representante"><span>Representante vinculado</span><strong>{representante.apellidos}, {representante.nombres}</strong><small>{representante.tipoDocumento} {representante.numeroDocumento}</small></div>
-      <p className="identity-warning">El préstamo se vinculará al representante para controlar el límite global de S/ 10 000. La representación oficial requiere comprobación documental.</p>
+      <p className="identity-warning">El préstamo se vinculará al representante y a la empresa. La representación oficial requiere comprobación documental.</p>
       <button className="submit" type="button" onClick={continuar}>Continuar con préstamo RUC 20 <span aria-hidden="true">→</span></button>
     </section>}
   </div>

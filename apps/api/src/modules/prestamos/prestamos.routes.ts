@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { documentoCorrespondeACliente } from '../clientes/documentos.js';
-import { evaluarPrestamo, estadoDeCuota, fechaPeru } from './estados.js';
+import { evaluarPrestamo, estadoDeCuota, fechaPeru, centimos } from './estados.js';
 import { z } from 'zod';
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { prisma } from '../../lib/prisma.js';
 import { requireAuth } from '../../middleware/require-auth.js';
 import { requireRole } from '../../middleware/require-role.js';
-import { centimosDeMonto, convertirFecha, dinero, generarCronograma, LIMITE_CENTIMOS } from './calculo.js';
-import { evaluarCupoAgencia } from './limite-agencia.js';
+import { centimosDeMonto, convertirFecha, dinero, generarCronograma, MAX_CUOTAS_TECNICO } from './calculo.js';
+
+import { calcularPago, clasificarCartera, saldoCuota, saldoPrestamo, iso, visibleEnCartera } from './cobranzas.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('ASESOR'));
@@ -15,7 +16,7 @@ router.use(requireAuth, requireRole('ASESOR'));
 const solicitud = z.object({
   clienteId: z.string().uuid(),
   monto: z.string().trim(),
-  plazoMeses: z.number().int().min(1).max(60),
+  plazoMeses: z.number().int().min(1).max(MAX_CUOTAS_TECNICO),
   fechaPrestamo: z.string(),
   tipoDocumentoOperacion: z.enum(['DNI', 'RUC10', 'RUC20']),
   numeroDocumentoOperacion: z.string().trim().min(8).max(11),
@@ -28,7 +29,7 @@ class ReglaNegocioError extends Error {
 
 function interpretar(body: unknown) {
   const parsed = solicitud.safeParse(body);
-  if (!parsed.success) throw new ReglaNegocioError(400, 'Indica un cliente, monto, fecha y plazo válidos (1 a 60 meses).');
+  if (!parsed.success) throw new ReglaNegocioError(400, 'Indica un cliente, monto, fecha y plazo válidos.');
   try {
     const montoCentimos = centimosDeMonto(parsed.data.monto);
     const fecha = convertirFecha(parsed.data.fechaPrestamo);
@@ -36,36 +37,6 @@ function interpretar(body: unknown) {
   } catch (error) {
     throw new ReglaNegocioError(400, error instanceof Error ? error.message : 'Datos inválidos.');
   }
-}
-
-async function capitalComprometido(clienteId: string, cliente: Pick<typeof prisma, 'prestamo' | 'cliente'>) {
-  const resultado = await cliente.prestamo.aggregate({
-    where: { clienteId, estado: 'ACTIVO' }, _sum: { monto: true },
-  });
-  // Sprint 1: sin pagos, se compromete íntegramente el monto de cada préstamo activo.
-  return Math.round(Number(resultado._sum.monto ?? 0) * 100);
-}
-
-async function capitalComprometidoAgencia(agenciaId: string, db: Pick<typeof prisma, 'prestamo'>) {
-  const resultado = await db.prestamo.aggregate({
-    where: { agenciaId, estado: 'ACTIVO' }, _sum: { monto: true },
-  });
-  // Sprint 1: capital originalmente otorgado de préstamos activos de ESTA agencia.
-  // No se suma el capital de otras sucursales ni se restan pagos inexistentes.
-  return Math.round(Number(resultado._sum.monto ?? 0) * 100);
-}
-
-function validarCupos(clienteCentimos: number, agenciaCentimos: number, nuevoCentimos: number) {
-  if (clienteCentimos + nuevoCentimos > LIMITE_CENTIMOS) {
-    throw new ReglaNegocioError(409,
-      `El cliente superaría su límite global de S/ 10 000. Disponible: S/ ${dinero(Math.max(0, LIMITE_CENTIMOS - clienteCentimos))}.`);
-  }
-  const cupo = evaluarCupoAgencia(agenciaCentimos, nuevoCentimos);
-  if (cupo.excedeLimite) {
-    throw new ReglaNegocioError(409,
-      `La sucursal alcanzaría el límite de S/ 50 000. Disponible en esta agencia: S/ ${dinero(cupo.disponibleCentimos)}.`);
-  }
-  return cupo;
 }
 
 async function comprobarCliente(clienteId: string, cliente: Pick<typeof prisma, 'prestamo' | 'cliente'>) {
@@ -106,6 +77,11 @@ async function validarDocumentoDelPrestamo(
   }
 }
 
+function cronogramaValidado(datos: ReturnType<typeof interpretar>) {
+  try { return generarCronograma(datos.montoCentimos,datos.plazoMeses,datos.fechaPrestamo); }
+  catch(e) { throw new ReglaNegocioError(400,e instanceof Error?e.message:'Cronograma inválido.'); }
+}
+
 function responderError(res: import('express').Response, next: import('express').NextFunction, error: unknown) {
   if (error instanceof ReglaNegocioError) { res.status(error.status).json({ message: error.message }); return; }
   next(error);
@@ -116,24 +92,11 @@ router.post('/simular', async (req, res, next) => {
     const datos = interpretar(req.body);
     const cliente = await comprobarCliente(datos.clienteId, prisma);
     await validarDocumentoDelPrestamo(cliente, datos, prisma);
-    const trabajador = res.locals.trabajador as { agencia: { id: string; nombre: string } };
-    const [comprometido, comprometidoAgencia] = await Promise.all([
-      capitalComprometido(datos.clienteId, prisma),
-      capitalComprometidoAgencia(trabajador.agencia.id, prisma),
-    ]);
-    const cupoAgencia = validarCupos(comprometido, comprometidoAgencia, datos.montoCentimos);
-    const disponible = Math.max(0, LIMITE_CENTIMOS - comprometido);
-    const cronograma = generarCronograma(datos.montoCentimos, datos.plazoMeses, datos.fechaPrestamo);
+    const cronograma = cronogramaValidado(datos);
     res.json({
       cliente,
       documentoOperacion: { tipoDocumento: datos.tipoDocumentoOperacion, numeroDocumento: datos.numeroDocumentoOperacion },
-      comprometido: dinero(comprometido), disponible: dinero(disponible), cronograma,
-      cupoAgencia: {
-        nombre: trabajador.agencia.nombre,
-        limite: dinero(cupoAgencia.limiteCentimos),
-        comprometido: dinero(cupoAgencia.comprometidoCentimos),
-        disponible: dinero(cupoAgencia.disponibleCentimos),
-      },
+      cronograma,
     });
   } catch (e) { responderError(res, next, e); }
 });
@@ -141,16 +104,10 @@ router.post('/simular', async (req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const datos = interpretar(req.body);
-    const cronograma = generarCronograma(datos.montoCentimos, datos.plazoMeses, datos.fechaPrestamo);
+    const cronograma = cronogramaValidado(datos);
     const trabajador = res.locals.trabajador as { id: string; agencia: { id: string } };
     // Comprobación y creación dentro de la misma operación transaccional.
     const registrado = await prisma.$transaction(async tx => {
-      // Los candados transaccionales impiden que dos asesores registren
-      // simultáneamente préstamos que sobrepasen el cupo de la misma agencia
-      // o el límite global del mismo cliente entre distintas agencias.
-      // Orden fijo (agencia -> cliente) para reducir riesgo de interbloqueo.
-      await tx.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtext('cupo-agencia'), hashtext(${trabajador.agencia.id}))) AS candado`;
-      await tx.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtext('cupo-cliente'), hashtext(${datos.clienteId}))) AS candado`;
       const cliente = await tx.cliente.findUnique({
         where: { id: datos.clienteId },
         select: { id: true, proveedorIdentidad: true, tipoDocumento: true, numeroDocumento: true },
@@ -158,11 +115,6 @@ router.post('/', async (req, res, next) => {
       if (!cliente?.proveedorIdentidad) throw new ReglaNegocioError(400, 'Cliente no registrado o sin datos del proveedor.');
       // Se valida otra vez al GUARDAR. Nunca confiar solo en la vista previa del navegador.
       await validarDocumentoDelPrestamo(cliente, datos, tx);
-      const [comprometido, comprometidoAgencia] = await Promise.all([
-        capitalComprometido(datos.clienteId, tx),
-        capitalComprometidoAgencia(trabajador.agencia.id, tx),
-      ]);
-      validarCupos(comprometido, comprometidoAgencia, datos.montoCentimos);
       const nuevoPrestamo = await tx.prestamo.create({
         data: {
           clienteId: datos.clienteId,
@@ -204,7 +156,8 @@ router.post('/', async (req, res, next) => {
 const filtrosListado = z.object({
   pagina: z.coerce.number().int().min(1).max(100000).default(1),
   buscar: z.string().trim().max(100).default(''),
-  estado: z.enum(['TODOS', 'VIGENTE', 'MOROSO', 'EXTRAJUDICIAL', 'LIQUIDADO']).default('TODOS'),
+  estado: z.enum(['INICIAL', 'TODOS', 'VIGENTE', 'MOROSO', 'EXTRAJUDICIAL', 'LIQUIDADO', 'HOY', 'SEMANA']).default('INICIAL'),
+  agencia: z.enum(['AUTO','PROPIA', 'TODAS']).default('AUTO'),
 });
 
 router.get('/', async (req, res, next) => {
@@ -214,13 +167,13 @@ router.get('/', async (req, res, next) => {
     return;
   }
   try {
-    const { pagina, buscar, estado } = parsed.data;
+    const { pagina, buscar, estado, agencia } = parsed.data;
     const trabajador = res.locals.trabajador as { agencia: { id: string } };
-    const donde: Prisma.PrestamoWhereInput = { agenciaId: trabajador.agencia.id };
+    const donde: Prisma.PrestamoWhereInput = agencia === "TODAS" || (agencia === "AUTO" && buscar) ? {} : { agenciaId: trabajador.agencia.id };
     // El estado visible se calcula con las cuotas, no se persiste un texto que pueda quedarse obsoleto.
 
     // Cada palabra puede coincidir en nombres, apellidos o documento.
-    // No permite ver préstamos de otras agencias: siempre se exige agenciaId.
+    // Búsqueda explícita entre agencias; la cartera inicial se limita a la propia.
     const palabras = buscar.split(/\s+/).filter(Boolean).slice(0, 8);
     if (palabras.length) {
       donde.AND = palabras.map(palabra => ({
@@ -240,24 +193,28 @@ router.get('/', async (req, res, next) => {
         orderBy: [{ creadoEn: 'desc' }, { id: 'desc' }],
         select: {
           id: true, fechaPrestamo: true, monto: true, plazoMeses: true,
-          cuotaFija: true, montoTotal: true, estado: true,
+          cuotaFija: true, montoTotal: true, estado: true, moraPendiente: true, moraCalculadaHasta: true, moraSuspendidaHasta: true,
           tipoDocumentoOperacion: true, numeroDocumentoOperacion: true,
           cliente: { select: { nombres: true, apellidos: true, numeroDocumento: true, tipoDocumento: true } },
           empresa: { select: { razonSocial: true, ruc: true } },
           agencia: { select: { nombre: true } },
-          cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true } },
+          cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true, interes: true, capitalPagado: true, interesPagado: true } },
         },
       });
     const hoy = fechaPeru();
-    const evaluados = todosLosPrestamos.map(({ cuotas, ...datos }) => ({
-      ...datos,
-      ...evaluarPrestamo({ ...datos, cuotas }, hoy),
-    }));
-    const filtrados = estado === 'TODOS' ? evaluados : evaluados.filter(p => p.estadoCalculado === estado);
+    const evaluados = todosLosPrestamos.map(({ cuotas, ...datos }) => {
+      const p = {...datos, cuotas};
+      const e = evaluarPrestamo(p,hoy);
+      return {...datos,...e,...clasificarCartera(p,hoy,e.estadoCalculado)};
+    });
+    const filtrados = evaluados.filter(p=>visibleEnCartera(p,estado,!buscar && agencia!=='TODAS'));
+    // Priorizar cartera de cobro: atrasados, hoy, semana, restantes.
+    const orden = { rojo:0, amarillo:1, verde:2, neutro:3, negro:4 };
+    filtrados.sort((a,b)=>orden[a.color]-orden[b.color] || (a.proximoVencimiento??'9999').localeCompare(b.proximoVencimiento??'9999'));
     const total = filtrados.length;
     const prestamos = filtrados.slice((pagina - 1) * porPagina, pagina * porPagina);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ prestamos, total, pagina, porPagina, totalPaginas: Math.max(1, Math.ceil(total / porPagina)) });
+    res.json({ fechaCorte: hoy, prestamos, total, pagina, porPagina, totalPaginas: Math.max(1, Math.ceil(total / porPagina)) });
   } catch (e) { next(e); }
 });
 
@@ -267,22 +224,94 @@ router.get('/:id', async (req, res, next) => {
     res.status(400).json({ message: 'Identificador de préstamo inválido.' }); return;
   }
   try {
-    const trabajador = res.locals.trabajador as { agencia: { id: string } };
     const prestamo = await prisma.prestamo.findFirst({
-      where: { id, agenciaId: trabajador.agencia.id },
+      where: { id },
       include: {
         cliente: { select: { nombres: true, apellidos: true, numeroDocumento: true, tipoDocumento: true } },
         empresa: { select: { razonSocial: true, ruc: true } },
         agencia: { select: { nombre: true } },
         cuotas: { orderBy: { numeroCuota: 'asc' } },
+        pagos: { orderBy: [{fechaPago:'desc'},{creadoEn:'desc'}], include: { agencia:{select:{nombre:true}}, cuota:{select:{numeroCuota:true}}, trabajador:{select:{nombres:true,apellidos:true}} } },
       },
     });
     if (!prestamo) { res.status(404).json({ message: 'Préstamo no encontrado.' }); return; }
     res.setHeader('Cache-Control', 'no-store');
     const hoy = fechaPeru();
     const estado = evaluarPrestamo(prestamo, hoy);
-    res.json({ prestamo: { ...prestamo, ...estado, cuotas: prestamo.cuotas.map(c => ({ ...c, estadoVisible: estadoDeCuota(c, hoy) })) } });
+    const saldo = saldoPrestamo(prestamo,hoy);
+    res.json({ prestamo: { ...prestamo, ...estado, ...clasificarCartera(prestamo,hoy,estado.estadoCalculado), fechaCorte:hoy,
+      cuotas: prestamo.cuotas.map(c => ({ ...c, estadoVisible: estadoDeCuota(c,hoy), saldoCuotaCentimos: saldoCuota(c).total,
+        saldoCapitalCentimos: saldoCuota(c).capital, saldoInteresCentimos: saldoCuota(c).interes })),
+      moraCentimos: saldo.mora, saldoTotalCentimos: saldo.total } });
+
   } catch (e) { next(e); }
+});
+
+const solicitudPago = z.object({
+  cuotaId:z.string().uuid(), claveOperacion:z.string().uuid(),
+  monto:z.string().regex(/^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/),
+  medio:z.enum(['EFECTIVO','YAPE','TRANSFERENCIA']),
+  referencia:z.string().trim().max(100).optional(),
+}).strict();
+
+router.post('/:id/pagos', async (req,res,next)=>{
+  const id = req.params.id;
+  const parsed = solicitudPago.safeParse(req.body);
+  if (typeof id !== 'string' || !z.string().uuid().safeParse(id).success || !parsed.success) {
+    res.status(400).json({message:'Datos de pago inválidos.'}); return;
+  }
+  const d=parsed.data;
+  const monto=centimos(d.monto);
+  if (!Number.isSafeInteger(monto) || monto<=0) { res.status(400).json({message:'El pago debe ser mayor a cero.'}); return; }
+  if (d.medio!=='EFECTIVO' && !d.referencia) { res.status(400).json({message:'Ingresa la referencia de la operación.'}); return; }
+  const trabajador=res.locals.trabajador as {id:string; agencia:{id:string}};
+  const hoy=fechaPeru();
+  try {
+    const pago=await prisma.$transaction(async tx=>{
+      // Serializar pagos del mismo préstamo, incluso desde otras sucursales.
+      await tx.$queryRaw`SELECT "id" FROM "Prestamo" WHERE "id" = ${id} FOR UPDATE`;
+      const existente=await tx.pago.findUnique({where:{claveOperacion:d.claveOperacion}});
+      if(existente) {
+        if(existente.prestamoId!==id || existente.cuotaId!==d.cuotaId || existente.trabajadorId!==trabajador.id ||
+          centimos(existente.monto)!==monto || existente.medio!==d.medio || (existente.referencia??'')!==(d.referencia??''))
+          throw new ReglaNegocioError(409,'La clave de esta operación ya fue utilizada.');
+        return existente;
+      }
+      const p=await tx.prestamo.findUnique({where:{id},include:{cuotas:true}});
+      if(!p) throw new ReglaNegocioError(404,'Préstamo no encontrado.');
+      if(hoy<iso(p.fechaPrestamo) || (p.moraCalculadaHasta && hoy<iso(p.moraCalculadaHasta)))
+        throw new ReglaNegocioError(400,'La fecha de pago es anterior al préstamo o al último pago.');
+      const c=p.cuotas.find(c=>c.id===d.cuotaId);
+      if(!c) throw new ReglaNegocioError(400,'Cuota no encontrada.');
+      let r:ReturnType<typeof calcularPago>;
+      try { r=calcularPago(p,d.cuotaId,monto,hoy); }
+      catch(e){throw new ReglaNegocioError(400,e instanceof Error?e.message:'Pago inválido.');}
+      await tx.cuota.update({where:{id:c.id},data:{
+        capitalPagado:dinero(centimos(c.capitalPagado)+r.capital),
+        interesPagado:dinero(centimos(c.interesPagado)+r.interes),
+        estado:r.cuotaPagada?'PAGADA':'PENDIENTE'
+      }});
+      await tx.prestamo.update({where:{id},data:{
+        moraPendiente:dinero(r.moraPendiente), moraCalculadaHasta:convertirFecha(hoy),
+        moraSuspendidaHasta:r.suspension?convertirFecha(r.suspension):null,
+        estado:r.totalPendiente===0?'CANCELADO':'ACTIVO'
+      }});
+      return tx.pago.create({data:{
+        claveOperacion:d.claveOperacion,prestamoId:id,cuotaId:c.id,agenciaId:trabajador.agencia.id,
+        trabajadorId:trabajador.id,fechaPago:convertirFecha(hoy),medio:d.medio,referencia:d.referencia||null,
+        monto:dinero(monto),capital:dinero(r.capital),interes:dinero(r.interes),mora:dinero(r.mora),
+        capitalPendiente:dinero(r.capitalPendiente),moraPendiente:dinero(r.moraPendiente)
+      }});
+    });
+    res.status(201).json({pago, message:'Pago registrado correctamente.'});
+  } catch (e) {
+    // Otro préstamo puede reclamar la misma clave mientras este pago se procesa.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      res.status(409).json({ message: 'La clave de esta operación ya fue utilizada.' });
+      return;
+    }
+    responderError(res, next, e);
+  }
 });
 
 export default router;

@@ -23,6 +23,12 @@ enum EstadoPrestamo {
   CANCELADO
 }
 
+enum MedioPago {
+  EFECTIVO
+  YAPE
+  TRANSFERENCIA
+}
+
 enum EstadoCuota {
   PENDIENTE
   PAGADA
@@ -36,6 +42,7 @@ model Agencia {
   creadaEn DateTime @default(now())
 
   trabajadores      Trabajador[]
+  pagos             Pago[]
   prestamos         Prestamo[]
   clientesAtendidos ClienteAgencia[]
 }
@@ -52,6 +59,7 @@ model Trabajador {
   creadoEn     DateTime @default(now())
 
   agencia    Agencia          @relation(fields: [agenciaId], references: [id])
+  pagos      Pago[]
   prestamos  Prestamo[]
   atenciones ClienteAgencia[]
 
@@ -133,6 +141,11 @@ model Prestamo {
   montoTotal    Decimal        @db.Decimal(12, 2)
   estado        EstadoPrestamo @default(ACTIVO)
 
+  moraPendiente Decimal @default(0) @db.Decimal(16, 2)
+  moraCalculadaHasta DateTime? @db.Date
+  moraSuspendidaHasta DateTime? @db.Date
+  pagos Pago[]
+
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
@@ -159,6 +172,10 @@ model Cuota {
   montoCuota    Decimal @db.Decimal(12, 2)
   saldoRestante Decimal @db.Decimal(12, 2)
 
+  capitalPagado Decimal @default(0) @db.Decimal(12, 2)
+  interesPagado Decimal @default(0) @db.Decimal(12, 2)
+  pagos Pago[]
+
   estado   EstadoCuota @default(PENDIENTE)
   creadaEn DateTime    @default(now())
 
@@ -166,4 +183,30 @@ model Cuota {
 
   @@unique([prestamoId, numeroCuota])
   @@index([fechaVencimiento])
+}
+
+model Pago {
+  id String @id @default(uuid())
+  claveOperacion String @unique
+  prestamoId String
+  cuotaId String
+  agenciaId String
+  trabajadorId String
+  fechaPago DateTime @db.Date
+  creadoEn DateTime @default(now())
+  medio MedioPago
+  referencia String?
+  monto Decimal @db.Decimal(16, 2)
+  capital Decimal @db.Decimal(12, 2)
+  interes Decimal @db.Decimal(12, 2)
+  mora Decimal @db.Decimal(16, 2)
+  capitalPendiente Decimal @db.Decimal(12, 2)
+  moraPendiente Decimal @db.Decimal(16, 2)
+  prestamo Prestamo @relation(fields: [prestamoId], references: [id])
+  cuota Cuota @relation(fields: [cuotaId], references: [id])
+  agencia Agencia @relation(fields: [agenciaId], references: [id])
+  trabajador Trabajador @relation(fields: [trabajadorId], references: [id])
+  @@index([prestamoId, fechaPago])
+  @@index([cuotaId])
+  @@index([agenciaId])
 }

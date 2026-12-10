@@ -1,21 +1,23 @@
+import { API_BASE } from './api'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 type Trabajador = { agencia: { nombre: string } }
 type TipoDocumento = 'DNI' | 'RUC10' | 'RUC20'
 type DocumentoOperacion = { tipoDocumento: TipoDocumento; numeroDocumento: string; empresaId?: string }
 type Cliente = { id: string; nombres: string; apellidos: string; numeroDocumento: string; tipoDocumento: 'DNI' | 'RUC10'; documentoOperacion?: DocumentoOperacion; empresaOperacion?: { id: string; ruc: string; razonSocial: string } }
-type Fila = { numeroCuota: number; fechaVencimiento: string; capital: string; interes: string; montoCuota: string; saldoRestante: string; estado?: 'PENDIENTE' | 'PAGADA'; estadoVisible?: 'PENDIENTE' | 'VENCIDA' | 'PAGADA' }
+type Fila = { id?: string; saldoCuotaCentimos?: number; saldoCapitalCentimos?: number; saldoInteresCentimos?: number; numeroCuota: number; fechaVencimiento: string; capital: string; interes: string; montoCuota: string; saldoRestante: string; estado?: 'PENDIENTE' | 'PAGADA'; estadoVisible?: 'PENDIENTE' | 'VENCIDA' | 'PAGADA' }
 type Cronograma = { cuotaFija: string; montoTotal: string; interesTotal: string; tasaPeriodoPorcentaje: number; avisoRedondeo: string | null; cuotas: Fila[] }
-type Preview = { comprometido: string; disponible: string; cronograma: Cronograma; documentoOperacion: DocumentoOperacion; cupoAgencia: { nombre: string; limite: string; comprometido: string; disponible: string } }
+type Preview = { cronograma: Cronograma; documentoOperacion: DocumentoOperacion }
 type EstadoPrestamoVisible = 'VIGENTE' | 'MOROSO' | 'EXTRAJUDICIAL' | 'LIQUIDADO'
-type PrestamoLista = { estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; id: string; fechaPrestamo: string; monto: string; plazoMeses: number; cuotaFija: string; estado: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; cliente: { nombres: string; apellidos: string; numeroDocumento: string; tipoDocumento: TipoDocumento }; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string } }
-type Detalle = { estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; importeCuotasVencidasCentimos: number; id: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; monto: string; fechaPrestamo: string; plazoMeses: number; cuotaFija: string; interesTotal: string; montoTotal: string; baseDias: number; diasPeriodo: number; cliente: Cliente; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string }; cuotas: Fila[] }
-type EstadoFiltro = 'TODOS' | EstadoPrestamoVisible
-type PaginaPrestamos = { prestamos: PrestamoLista[]; total: number; pagina: number; porPagina: number; totalPaginas: number }
+type PrestamoLista = { color: string; proximoVencimiento: string | null; saldoCapitalCentimos: number; moraCentimos: number; estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; id: string; fechaPrestamo: string; monto: string; plazoMeses: number; cuotaFija: string; estado: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; cliente: { nombres: string; apellidos: string; numeroDocumento: string; tipoDocumento: TipoDocumento }; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string } }
+type Pago = { id:string; fechaPago:string; medio:string; referencia:string|null; monto:string; capital:string; interes:string; mora:string; capitalPendiente:string; moraPendiente:string; agencia:{nombre:string}; cuota:{numeroCuota:number}; trabajador:{nombres:string;apellidos:string} }
+type Detalle = { fechaCorte:string; saldoCapitalCentimos:number; moraCentimos:number; saldoTotalCentimos:number; pagos:Pago[]; estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; importeCuotasVencidasCentimos: number; id: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; monto: string; fechaPrestamo: string; plazoMeses: number; cuotaFija: string; interesTotal: string; montoTotal: string; baseDias: number; diasPeriodo: number; cliente: Cliente; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string }; cuotas: Fila[] }
+type EstadoFiltro = 'INICIAL' | 'TODOS' | 'HOY' | 'SEMANA' | EstadoPrestamoVisible
+type PaginaPrestamos = { fechaCorte:string; prestamos: PrestamoLista[]; total: number; pagina: number; porPagina: number; totalPaginas: number }
 
-const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')
+const BASE = API_BASE
 const moneda = (v: string) => `S/ ${Number(v).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' })
+const fechaLocal = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' })
 const FACTORES_RUC = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]
 function generarRuc10(dni: string) {
   const base = `10${dni}`
@@ -49,7 +51,8 @@ function rotuloHallazgo(cliente: Cliente, busqueda: string): string {
 function estadoVisible(cuota: Fila): 'Pagada' | 'Vencida' | 'Pendiente' {
   if (cuota.estadoVisible === 'PAGADA' || cuota.estado === 'PAGADA') return 'Pagada'
   if (cuota.estadoVisible === 'VENCIDA') return 'Vencida'
-  return cuota.fechaVencimiento.slice(0, 10) < hoy ? 'Vencida' : 'Pendiente'
+  if (cuota.estadoVisible === 'PENDIENTE') return 'Pendiente'
+  return cuota.fechaVencimiento.slice(0, 10) < fechaLocal() ? 'Vencida' : 'Pendiente'
 }
 
 
@@ -64,7 +67,8 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [clienteId, setClienteId] = useState(clienteInicial?.id ?? '')
   const [monto, setMonto] = useState('1000')
   const [plazoMeses, setPlazoMeses] = useState(12)
-  const [fechaPrestamo, setFechaPrestamo] = useState(hoy)
+  const [hoy,setHoy] = useState(fechaLocal)
+  const [fechaPrestamo, setFechaPrestamo] = useState(fechaLocal)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [detalle, setDetalle] = useState<Detalle | null>(null)
   const [modalAbierto, setModalAbierto] = useState(false)
@@ -74,13 +78,24 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [ocupado, setOcupado] = useState(false)
   const [cargandoLista, setCargandoLista] = useState(false)
   const [textoBusqueda, setTextoBusqueda] = useState('')
-  const [filtroEstado, setFiltroEstado] = useState<EstadoFiltro>('TODOS')
+  const [filtroEstado, setFiltroEstado] = useState<EstadoFiltro>('INICIAL')
   const [busquedaAplicada, setBusquedaAplicada] = useState('')
-  const [estadoAplicado, setEstadoAplicado] = useState<EstadoFiltro>('TODOS')
+  const [estadoAplicado, setEstadoAplicado] = useState<EstadoFiltro>('INICIAL')
+  const [filtroAgencia,setFiltroAgencia] = useState<'AUTO'|'PROPIA'|'TODAS'>('AUTO')
+  const [agenciaAplicada,setAgenciaAplicada] = useState<'AUTO'|'PROPIA'|'TODAS'>('AUTO')
+  const [mostrarNuevo,setMostrarNuevo] = useState(Boolean(clienteInicial))
+  const [cuotaPago,setCuotaPago] = useState<Fila|null>(null)
+  const [montoPago,setMontoPago] = useState('')
+  const [medioPago,setMedioPago] = useState<'EFECTIVO'|'YAPE'|'TRANSFERENCIA'>('EFECTIVO')
+  const [referencia,setReferencia] = useState('')
+  const [errorPago,setErrorPago] = useState('')
+  const [recibo,setRecibo] = useState<Pago|null>(null)
+  const clavePago = useRef('')
   const [pagina, setPagina] = useState(1)
   const [total, setTotal] = useState(0)
   const [totalPaginas, setTotalPaginas] = useState(1)
   const [recargar, setRecargar] = useState(0)
+  const [avisoPago, setAvisoPago] = useState('')
   const previewRef = useRef<HTMLElement | null>(null)
   const cerrarRef = useRef<HTMLButtonElement | null>(null)
   const scrollAnteriorRef = useRef(0)
@@ -164,9 +179,10 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     async function cargarPrestamos() {
       setCargandoLista(true); setErrorLista('')
       try {
-        const params = new URLSearchParams({ pagina: String(pagina), buscar: busquedaAplicada, estado: estadoAplicado })
+        const params = new URLSearchParams({ pagina: String(pagina), buscar: busquedaAplicada, estado: estadoAplicado, agencia: agenciaAplicada })
         const resultado = await peticion<PaginaPrestamos>(`/api/prestamos?${params.toString()}`)
         if (cancelado) return
+        setHoy(resultado.fechaCorte)
         setPrestamos(resultado.prestamos)
         setTotal(resultado.total)
         setTotalPaginas(resultado.totalPaginas)
@@ -179,7 +195,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     void cargarPrestamos()
     return () => { cancelado = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, pagina, busquedaAplicada, estadoAplicado, recargar])
+  }, [token, pagina, busquedaAplicada, estadoAplicado, agenciaAplicada, recargar])
 
   useEffect(() => {
     if (preview) previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -201,11 +217,12 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   function mostrarCronograma(prestamo: Detalle) {
     scrollAnteriorRef.current = window.scrollY
     setDetalle(prestamo)
+    setCuotaPago(null); setRecibo(null); setErrorPago('')
     setModalAbierto(true)
   }
 
   function volverAPrestamos() {
-    setModalAbierto(false)
+    setModalAbierto(false); setCuotaPago(null); setRecibo(null)
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => window.scrollTo(0, scrollAnteriorRef.current))
     })
@@ -254,8 +271,8 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     setFechaPrestamo(hoy)
     setPreview(null)
     setMensaje('Préstamo guardado correctamente. El formulario quedó listo para una nueva atención.')
-    setPagina(1); setBusquedaAplicada(''); setEstadoAplicado('TODOS')
-    setTextoBusqueda(''); setFiltroEstado('TODOS'); setRecargar(n => n + 1)
+    setPagina(1); setBusquedaAplicada(''); setEstadoAplicado('INICIAL')
+    setTextoBusqueda(''); setFiltroEstado('INICIAL'); setFiltroAgencia('AUTO'); setAgenciaAplicada('AUTO'); setRecargar(n => n + 1)
 
     try {
       const resultado = await peticion<{ prestamo: Detalle }>(`/api/prestamos/${guardado.id}`)
@@ -269,7 +286,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   }
 
   async function verDetalle(id: string) {
-    setErrorLista(''); setOcupado(true)
+    setErrorLista(''); setAvisoPago(''); setOcupado(true)
     try {
       const resultado = await peticion<{ prestamo: Detalle }>(`/api/prestamos/${id}`)
       mostrarCronograma(resultado.prestamo)
@@ -282,7 +299,36 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     setPagina(1)
     setBusquedaAplicada(textoBusqueda.trim())
     setEstadoAplicado(filtroEstado)
+    setAgenciaAplicada(filtroAgencia)
     setRecargar(n => n + 1)
+  }
+
+  function abrirPago(c: Fila) {
+    const saldo = c.saldoCuotaCentimos || detalle?.moraCentimos || 0
+    setCuotaPago(c); setMontoPago((saldo / 100).toFixed(2)); setMedioPago('EFECTIVO')
+    setReferencia(''); setErrorPago(''); clavePago.current = crypto.randomUUID()
+  }
+  async function registrarPago(e: FormEvent) {
+    e.preventDefault()
+    if (!detalle || !cuotaPago?.id || ocupado) return
+    setOcupado(true); setErrorPago('')
+    try {
+      const {pago} = await peticion<{pago:{id:string}}>(`/api/prestamos/${detalle.id}/pagos`, {
+        method:'POST', body:JSON.stringify({cuotaId:cuotaPago.id,claveOperacion:clavePago.current,monto:montoPago,medio:medioPago,referencia})
+      })
+      setCuotaPago(null)
+      setRecargar(n => n + 1)
+      try {
+        const nuevo = await peticion<{prestamo:Detalle}>(`/api/prestamos/${detalle.id}`)
+        setDetalle(nuevo.prestamo)
+        setRecibo(nuevo.prestamo.pagos.find(p => p.id === pago.id) ?? null)
+      } catch {
+        volverAPrestamos()
+        setAvisoPago('Pago registrado. Vuelve a abrir el cronograma para consultar el comprobante en el historial.')
+      }
+    } catch(e) {
+      setErrorPago((e instanceof Error?e.message:'No se pudo confirmar el pago.')+' Si se perdió la conexión, reintenta sin cambiar los datos para evitar duplicados.')
+    } finally { setOcupado(false) }
   }
 
   const inicio = total ? (pagina - 1) * 10 + 1 : 0
@@ -290,6 +336,32 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
 
   // Detalle del cronograma como pantalla completa. No bloqueamos body ni
   // creamos una segunda barra de desplazamiento para decenas de cuotas.
+  if (modalAbierto && detalle && recibo) {
+    return <div className="clientes-view prestamos-view prestamos-detail-view"><article className="schedule-page recibo-page">
+      <div className="schedule-page-toolbar no-print">
+        <button className="schedule-back" onClick={()=>setRecibo(null)}>← Volver al cronograma</button>
+        <button className="schedule-print" onClick={()=>window.print()}>Imprimir / guardar PDF</button>
+      </div>
+      <header className="schedule-page-heading"><div><span className="eyebrow">COMPROBANTE INTERNO ACADÉMICO</span><h1>Pago registrado</h1><p>N.º {recibo.id}</p></div></header>
+      <dl className="recibo-datos">
+        <dt>Cliente</dt><dd>{detalle.empresa?.razonSocial ?? `${detalle.cliente.nombres} ${detalle.cliente.apellidos}`}</dd>
+        <dt>Documento</dt><dd>{detalle.numeroDocumentoOperacion ?? detalle.cliente.numeroDocumento}</dd>
+        <dt>Préstamo / cuota</dt><dd>{detalle.id} / {recibo.cuota.numeroCuota}</dd>
+        <dt>Sucursal de origen</dt><dd>{detalle.agencia.nombre}</dd>
+        <dt>Sucursal receptora</dt><dd>{recibo.agencia.nombre}</dd>
+        <dt>Asesor</dt><dd>{recibo.trabajador.nombres} {recibo.trabajador.apellidos}</dd>
+        <dt>Fecha</dt><dd>{recibo.fechaPago.slice(0,10)}</dd>
+        <dt>Medio</dt><dd>{recibo.medio} {recibo.referencia ?? ''}</dd>
+        <dt>Capital amortizado</dt><dd>{moneda(recibo.capital)}</dd>
+        <dt>Interés pagado</dt><dd>{moneda(recibo.interes)}</dd>
+        <dt>Mora pagada</dt><dd>{moneda(recibo.mora)}</dd>
+        <dt>Total recibido</dt><dd><strong>{moneda(recibo.monto)}</strong></dd>
+        <dt>Capital restante</dt><dd>{moneda(recibo.capitalPendiente)}</dd>
+        <dt>Mora restante</dt><dd>{moneda(recibo.moraPendiente)}</dd>
+      </dl>
+      <p className="muted">Documento de demostración. No constituye comprobante tributario.</p>
+    </article></div>
+  }
   if (modalAbierto && detalle) {
     return <div className="clientes-view prestamos-view prestamos-detail-view">
       <article className="schedule-page" aria-label="Cronograma registrado">
@@ -315,16 +387,18 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           </div>
           <div className="schedule-page-status">
             <span className={`cuota-estado estado-${detalle.estadoCalculado.toLowerCase()}`}>
-              {detalle.estadoCalculado === 'MOROSO' ? 'Con cuotas vencidas' : detalle.estadoCalculado}
+              {({MOROSO:'Moroso',VIGENTE:'Vigente',EXTRAJUDICIAL:'Judicial',LIQUIDADO:'Pagado'} as const)[detalle.estadoCalculado]}
             </span>
-            <span>{detalle.cuotasVencidas} cuotas vencidas</span>
+            <span>{detalle.cuotasVencidas} cuotas vencidas · Corte {detalle.fechaCorte}</span>
           </div>
         </header>
         <div className="schedule-summary schedule-page-summary">
           <div><small>Capital</small><strong>{moneda(detalle.monto)}</strong></div>
           <div><small>Plazo</small><strong>{detalle.plazoMeses} cuotas</strong></div>
           <div><small>Intereses programados</small><strong>{moneda(detalle.interesTotal)}</strong></div>
-          <div><small>Total programado</small><strong>{moneda(detalle.montoTotal)}</strong></div>
+          <div><small>Capital pendiente</small><strong>{moneda(String(detalle.saldoCapitalCentimos/100))}</strong></div>
+          <div><small>Mora académica pendiente</small><strong>{moneda(String(detalle.moraCentimos/100))}</strong></div>
+          <div><small>Deuda total pendiente</small><strong>{moneda(String(detalle.saldoTotalCentimos/100))}</strong></div>
         </div>
         <section className="schedule-page-content" aria-labelledby="schedule-rows-title">
           <div className="schedule-page-table-heading">
@@ -336,17 +410,33 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           </div>
           <div className="schedule-scroll schedule-page-table" role="region" aria-label="Tabla de cuotas" tabIndex={0}>
             <table className="schedule-table">
-              <thead><tr><th>N.º</th><th>Vencimiento</th><th>Capital</th><th>Interés</th><th>Cuota</th><th>Saldo</th><th>Estado</th></tr></thead>
+              <thead><tr><th>N.º</th><th>Vencimiento</th><th>Capital</th><th>Interés</th><th>Cuota</th><th>Saldo cuota</th><th>Estado</th><th className="no-print">Acción</th></tr></thead>
               <tbody>{detalle.cuotas.map(f => <tr key={f.numeroCuota}>
                 <td>{f.numeroCuota}</td><td>{f.fechaVencimiento.slice(0, 10)}</td>
                 <td>{moneda(f.capital)}</td><td>{moneda(f.interes)}</td>
-                <td><strong>{moneda(f.montoCuota)}</strong></td><td>{moneda(f.saldoRestante)}</td>
-                <td><span className={`cuota-estado estado-${estadoVisible(f).toLowerCase()}`}>{estadoVisible(f)}</span></td>
+                <td><strong>{moneda(f.montoCuota)}</strong></td><td>{moneda(String((f.saldoCuotaCentimos??0)/100))}</td>
+                <td><span className={`cuota-estado estado-${estadoVisible(f).toLowerCase()} ${f.estado==='PAGADA'?'cartera-negro':''}`}>{estadoVisible(f)}</span></td>
+                <td className="no-print">{((f.saldoCuotaCentimos??0)>0||detalle.moraCentimos>0)&&<button type="button" className="refresh-list" onClick={()=>abrirPago(f)} disabled={ocupado}>Pagar</button>}</td>
               </tr>)}</tbody>
             </table>
           </div>
         </section>
-        <p className="schedule-note schedule-page-note">TEA 30 % · Tasa efectiva cada 30 días: 2.210445 % · Sistema francés, base 360 días. TCEA no calculada: faltan definir costos adicionales. Sin mora por atraso.</p>
+        <p className="schedule-note schedule-page-note">Sistema francés · Mora académica 1% diario sobre capital pendiente, suspendida tras amortizar hasta el siguiente vencimiento.</p>
+        {cuotaPago && <form className="client-card pago-form no-print" onSubmit={registrarPago}>
+          <h2>Registrar pago · cuota {cuotaPago.numeroCuota}</h2>
+          <p>Saldo de cuota: {moneda(String((cuotaPago.saldoCuotaCentimos??0)/100))} · Mora pendiente del préstamo: {moneda(String(detalle.moraCentimos/100))}</p>
+          <label htmlFor="pago-monto">Importe (S/)</label>
+          <input id="pago-monto" type="number" min="0.01" step="0.01" max={((cuotaPago.saldoCuotaCentimos??0)+detalle.moraCentimos)/100} value={montoPago} onChange={e=>{setMontoPago(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/>
+          <label htmlFor="pago-medio">Medio de pago</label>
+          <select id="pago-medio" value={medioPago} onChange={e=>{setMedioPago(e.target.value as typeof medioPago);clavePago.current=crypto.randomUUID()}} disabled={ocupado}><option>EFECTIVO</option><option>YAPE</option><option>TRANSFERENCIA</option></select>
+          {medioPago!=='EFECTIVO'&&<><label htmlFor="pago-ref">Número de operación</label><input id="pago-ref" value={referencia} maxLength={100} onChange={e=>{setReferencia(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/></>}
+          <p className="muted">Se aplica primero al capital de la cuota, luego al interés y finalmente a la mora. Sucursal receptora: {trabajador.agencia.nombre}.</p>
+          {errorPago&&<p className="form-error" role="alert">{errorPago}</p>}
+          <div className="pago-acciones"><button className="submit" disabled={ocupado} type="submit">{ocupado?'Registrando…':'Confirmar pago'}</button><button className="refresh-list" disabled={ocupado} type="button" onClick={()=>setCuotaPago(null)}>Cancelar</button></div>
+        </form>}
+        <section className="client-card no-print"><h2>Historial de pagos</h2>
+          {detalle.pagos.length===0?<p className="muted">No hay comprobantes registrados.</p>:detalle.pagos.map(p=><div key={p.id} className="client-row"><div><strong>{moneda(p.monto)} · {p.medio}</strong><small>{p.fechaPago.slice(0,10)} · Cuota {p.cuota.numeroCuota} · {p.agencia.nombre}</small></div><button className="refresh-list" onClick={()=>setRecibo(p)}>Ver comprobante</button></div>)}
+        </section>
         <div className="schedule-page-bottom no-print">
           <button type="button" className="schedule-back" onClick={volverAPrestamos}>← Volver a préstamos</button>
         </div>
@@ -358,7 +448,37 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     <div className="eyebrow">MÓDULO DE PRÉSTAMOS</div>
     <h1>Gestión de préstamos</h1>
     <p className="muted">Registra créditos y consulta cronogramas de {trabajador.agencia.nombre}.</p>
-    <div className="clients-grid">
+      <section className="client-card loan-list-card">
+        <div className="client-card-header"><div><h2>Préstamos registrados</h2><p className="muted">Cartera del mes y morosos de tu sucursal · corte {hoy}. Busca clientes de otras agencias.</p></div><button type="button" className="refresh-list" onClick={() => setRecargar(n => n + 1)} disabled={cargandoLista}>Actualizar</button></div>
+        <form className="loan-search-form" onSubmit={buscarPrestamos}>
+          <label htmlFor="buscarPrestamo">Buscar préstamo</label>
+          <input id="buscarPrestamo" type="search" maxLength={100} placeholder="Nombre, apellido o DNI/RUC" value={textoBusqueda} onChange={e => setTextoBusqueda(e.target.value)} />
+          <label htmlFor="estadoPrestamo">Estado</label>
+          <select id="estadoPrestamo" value={filtroEstado} onChange={e => setFiltroEstado(e.target.value as EstadoFiltro)}>
+            <option value="INICIAL">Cartera del mes + morosos</option><option value="TODOS">Todos</option><option value="VIGENTE">Vigentes</option><option value="HOY">Vencen hoy</option><option value="SEMANA">Vencen esta semana</option><option value="MOROSO">Morosos</option><option value="EXTRAJUDICIAL">Judiciales</option><option value="LIQUIDADO">Pagados</option>
+          </select>
+          <label htmlFor="filtroAgencia">Sucursal</label><select id="filtroAgencia" value={filtroAgencia} onChange={e=>setFiltroAgencia(e.target.value as typeof filtroAgencia)}><option value="AUTO">Automática (búsqueda global)</option><option value="PROPIA">Mi sucursal</option><option value="TODAS">Todas las sucursales</option></select>
+          <button type="submit" className="refresh-list" disabled={cargandoLista}>Buscar</button>
+          <button type="button" className="refresh-list" onClick={()=>{setTextoBusqueda('');setFiltroEstado('INICIAL');setFiltroAgencia('AUTO');setBusquedaAplicada('');setEstadoAplicado('INICIAL');setAgenciaAplicada('AUTO');setPagina(1);setRecargar(n=>n+1)}}>Restablecer</button>
+        </form>
+        {avisoPago && <div className="success-notice" role="status">{avisoPago}</div>}
+        {errorLista && <div className="form-error notice" role="alert">{errorLista}</div>}
+        {cargandoLista ? <p className="muted">Cargando préstamos...</p> : prestamos.length ?
+          <div className="client-list">{prestamos.map(p => <div key={p.id} className={`client-row loan-row cartera-${p.color}`}>
+            <div><strong>{p.empresa ? `${p.empresa.razonSocial} · ` : ''}{p.cliente.apellidos}, {p.cliente.nombres}</strong><small>{p.tipoDocumentoOperacion ?? p.cliente.tipoDocumento} {p.numeroDocumentoOperacion ?? p.cliente.numeroDocumento} · {moneda(p.monto)} · {p.plazoMeses} cuotas</small><small>{p.agencia.nombre} · <span className={`cuota-estado estado-${p.estadoCalculado.toLowerCase()}`}>{({VIGENTE:p.color==='amarillo'?'Vence hoy':p.color==='verde'?'Vence esta semana':'Al día',MOROSO:'Moroso',EXTRAJUDICIAL:'Judicial',LIQUIDADO:'Pagado'} as const)[p.estadoCalculado]}</span>{p.cuotasVencidas > 0 ? ` · ${p.cuotasVencidas} cuotas vencidas` : ''}</small><small>Vencimiento: {p.proximoVencimiento??'—'} · Capital pendiente: {moneda(String(p.saldoCapitalCentimos/100))} · Mora: {moneda(String(p.moraCentimos/100))}</small></div>
+            <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void verDetalle(p.id)}>Ver cronograma / pagos</button>
+          </div>)}</div> : <p className="empty-list">No se encontraron préstamos con esos filtros.</p>}
+        <div className="loan-pagination" aria-label="Paginación de préstamos">
+          <span>Mostrando {inicio}–{fin} de {total} préstamos</span>
+          <div>
+            <button className="refresh-list" disabled={cargandoLista || pagina === 1} type="button" onClick={() => setPagina(p => p - 1)}>Anterior</button>
+            <span aria-live="polite">Página {pagina} de {totalPaginas}</span>
+            <button className="refresh-list" disabled={cargandoLista || pagina >= totalPaginas} type="button" onClick={() => setPagina(p => p + 1)}>Siguiente</button>
+          </div>
+        </div>
+      </section>
+    <div className="pago-acciones" style={{marginTop:16}}><button className="refresh-list" onClick={()=>setMostrarNuevo(x=>!x)}>{mostrarNuevo?'Ocultar formulario':'＋ Nuevo préstamo'}</button></div>
+    <div className="clients-grid" hidden={!mostrarNuevo}>
       <section className="client-card">
         <h2>Nuevo préstamo</h2>
         <p className="muted">Revisa condiciones y cuotas antes de guardar.</p>
@@ -400,13 +520,13 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
                 {documentosDisponibles(clienteSeleccionado).map(d => <option key={d.tipoDocumento} value={`${d.tipoDocumento}|${d.numeroDocumento}`}>{rotuloDocumento(d)}</option>)}
               </select>
               {clienteSeleccionado.empresaOperacion && <p className="empresa-context">Empresa: <strong>{clienteSeleccionado.empresaOperacion.razonSocial}</strong> · RUC {clienteSeleccionado.empresaOperacion.ruc}</p>}
-              <p className="loan-client-hint">Límite global S/ 10 000 por representante o persona natural. Si usa RUC 20, la empresa queda asociada a la operación.</p>
+              <p className="loan-client-hint">Si usa RUC 20, la empresa queda asociada a la operación.</p>
             </>}
           </div>
           <label htmlFor="loanMonto">Capital solicitado (S/)</label>
-          <input id="loanMonto" type="number" min="1" max="10000" step="0.01" value={monto} onChange={e => { setMonto(e.target.value); invalidar() }} required />
-          <label htmlFor="loanPlazo">Plazo (meses, de 1 a 60)</label>
-          <input id="loanPlazo" type="number" min="1" max="60" step="1" value={plazoMeses} onChange={e => { setPlazoMeses(Number(e.target.value)); invalidar() }} required />
+          <input id="loanMonto" type="number" min="0.01" step="0.01" value={monto} onChange={e => { setMonto(e.target.value); invalidar() }} required />
+          <label htmlFor="loanPlazo">Plazo (meses)</label>
+          <input id="loanPlazo" type="number" min="1" step="1" value={plazoMeses} onChange={e => { setPlazoMeses(Number(e.target.value)); invalidar() }} required />
           <label htmlFor="loanFecha">Fecha de préstamo</label>
           <input id="loanFecha" type="date" value={fechaPrestamo} onChange={e => { setFechaPrestamo(e.target.value); invalidar() }} required />
           <button className="submit" type="submit" disabled={ocupado || !clienteId || !documentoOperacion}>{ocupado ? 'Procesando...' : 'Calcular cronograma'} <span aria-hidden="true">→</span></button>
@@ -414,12 +534,10 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
         {preview && <div className="person-result">
           <span className="status-pill">Vista previa — no registrada</span>
           <div className="loan-metrics">
-            <div><small>Capital comprometido</small><strong>{moneda(preview.comprometido)}</strong></div>
-            <div><small>Disponible antes de este préstamo</small><strong>{moneda(preview.disponible)}</strong></div>
+            <div><small>Capital solicitado</small><strong>{moneda(monto)}</strong></div>
             <div><small>Cuota periódica base</small><strong>{moneda(preview.cronograma.cuotaFija)}</strong></div>
             <div><small>Total a pagar</small><strong>{moneda(preview.cronograma.montoTotal)}</strong></div>
           </div>
-          <p className="loan-client-hint">Cupo de {preview.cupoAgencia.nombre}: <strong>{moneda(preview.cupoAgencia.disponible)} disponibles</strong> de {moneda(preview.cupoAgencia.limite)} por sucursal.</p>
           <p className="muted">Préstamo solicitado con {rotuloDocumento(preview.documentoOperacion)}. Intereses totales: {moneda(preview.cronograma.interesTotal)}.</p>
           {preview.cronograma.avisoRedondeo && <p className="identity-warning">{preview.cronograma.avisoRedondeo}</p>}
           <button type="button" className="submit" onClick={() => void confirmar()} disabled={ocupado}>Confirmar y guardar préstamo ✓</button>
@@ -427,32 +545,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
         {error && <div className="form-error notice" role="alert">{error}</div>}
         {mensaje && <div className="success-notice" role="status">{mensaje}</div>}
       </section>
-      <section className="client-card loan-list-card">
-        <div className="client-card-header"><div><h2>Préstamos registrados</h2><p className="muted">Busca y revisa el estado de los préstamos de esta agencia.</p></div><button type="button" className="refresh-list" onClick={() => setRecargar(n => n + 1)} disabled={cargandoLista}>Actualizar</button></div>
-        <form className="loan-search-form" onSubmit={buscarPrestamos}>
-          <label htmlFor="buscarPrestamo">Buscar préstamo</label>
-          <input id="buscarPrestamo" type="search" maxLength={100} placeholder="Nombre, apellido o DNI/RUC" value={textoBusqueda} onChange={e => setTextoBusqueda(e.target.value)} />
-          <label htmlFor="estadoPrestamo">Estado</label>
-          <select id="estadoPrestamo" value={filtroEstado} onChange={e => setFiltroEstado(e.target.value as EstadoFiltro)}>
-            <option value="TODOS">Todos</option><option value="VIGENTE">Vigentes</option><option value="MOROSO">Con atraso</option><option value="EXTRAJUDICIAL">Extrajudiciales</option><option value="LIQUIDADO">Liquidados</option>
-          </select>
-          <button type="submit" className="refresh-list" disabled={cargandoLista}>Buscar</button>
-        </form>
-        {errorLista && <div className="form-error notice" role="alert">{errorLista}</div>}
-        {cargandoLista ? <p className="muted">Cargando préstamos...</p> : prestamos.length ?
-          <div className="client-list">{prestamos.map(p => <div key={p.id} className="client-row loan-row">
-            <div><strong>{p.empresa ? `${p.empresa.razonSocial} · ` : ''}{p.cliente.apellidos}, {p.cliente.nombres}</strong><small>{p.tipoDocumentoOperacion ?? p.cliente.tipoDocumento} {p.numeroDocumentoOperacion ?? p.cliente.numeroDocumento} · {moneda(p.monto)} · {p.plazoMeses} cuotas</small><small>{p.agencia.nombre} · <span className={`cuota-estado estado-${p.estadoCalculado.toLowerCase()}`}>{({VIGENTE:'Al día',MOROSO:'Con cuotas vencidas',EXTRAJUDICIAL:'Extrajudicial',LIQUIDADO:'Liquidado'} as const)[p.estadoCalculado]}</span>{p.cuotasVencidas > 0 ? ` · ${p.cuotasVencidas} cuotas vencidas` : ''}</small></div>
-            <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void verDetalle(p.id)}>Ver cronograma</button>
-          </div>)}</div> : <p className="empty-list">No se encontraron préstamos con esos filtros.</p>}
-        <div className="loan-pagination" aria-label="Paginación de préstamos">
-          <span>Mostrando {inicio}–{fin} de {total} préstamos</span>
-          <div>
-            <button className="refresh-list" disabled={cargandoLista || pagina === 1} type="button" onClick={() => setPagina(p => p - 1)}>Anterior</button>
-            <span aria-live="polite">Página {pagina} de {totalPaginas}</span>
-            <button className="refresh-list" disabled={cargandoLista || pagina >= totalPaginas} type="button" onClick={() => setPagina(p => p + 1)}>Siguiente</button>
-          </div>
-        </div>
-      </section>
+
     </div>
     {preview && <section ref={previewRef} className="client-card schedule-section" aria-label="Vista previa del cronograma">
       <div className="client-card-header"><div><h2>Vista previa del cronograma</h2><p className="muted">No se almacenará hasta confirmar el préstamo.</p></div></div>

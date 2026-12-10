@@ -2,7 +2,9 @@ import { Router } from "express";
 import { prisma } from "../../lib/prisma.js";
 import { requireAuth } from "../../middleware/require-auth.js";
 import { requireRole } from "../../middleware/require-role.js";
-import { evaluarPrestamo, fechaPeru } from "../prestamos/estados.js";
+import { evaluarPrestamo, fechaPeru, centimos } from "../prestamos/estados.js";
+
+import { saldoCuota, saldoPrestamo } from "../prestamos/cobranzas.js";
 
 const router = Router();
 router.use(requireAuth, requireRole("GERENTE"));
@@ -15,14 +17,16 @@ router.get("/resumen", async (_req, res, next) => {
   try {
     const hoy = fechaPeru();
     // Un solo recorrido de créditos/cuotas evita N consultas por cliente y estados desactualizados.
-    const [clientes, creditos] = await Promise.all([
+    const [clientes, creditos, pagos, pagosPorAgencia] = await Promise.all([
       prisma.cliente.count(),
       prisma.prestamo.findMany({
         select: {
-          id: true, clienteId: true, estado: true, monto: true, interesTotal: true,
-          cuotas: { select: { fechaVencimiento: true, estado: true, montoCuota: true, capital: true, interes: true } },
+          id: true, clienteId: true, estado: true, monto: true, interesTotal: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true,
+          cuotas: { select: { fechaVencimiento: true, estado: true, montoCuota: true, capital: true, interes: true, capitalPagado:true, interesPagado:true } },
         },
       }),
+      prisma.pago.aggregate({_sum:{monto:true,capital:true,interes:true,mora:true}}),
+      prisma.pago.groupBy({by:['agenciaId'],_sum:{monto:true}})
     ]);
     const resumenEstados = { VIGENTE: 0, MOROSO: 0, EXTRAJUDICIAL: 0, LIQUIDADO: 0 };
     const clientesEstados = new Map<string, Set<string>>();
@@ -36,8 +40,10 @@ router.get("/resumen", async (_req, res, next) => {
     let capitalMoroso = 0;
     let capitalExtrajudicial = 0;
     let cuotasVencidas = 0;
+    let moraPorCobrar=0;
     for (const prestamo of creditos) {
       const r = evaluarPrestamo(prestamo, hoy);
+      moraPorCobrar+=saldoPrestamo(prestamo,hoy).mora;
       resumenEstados[r.estadoCalculado]++;
       const conjunto = clientesEstados.get(prestamo.clienteId) ?? new Set<string>();
       conjunto.add(r.estadoCalculado);
@@ -47,10 +53,10 @@ router.get("/resumen", async (_req, res, next) => {
       if (prestamo.estado === 'ACTIVO') capitalOriginalActivo += Math.round(Number(prestamo.monto) * 100);
       for (const cuota of prestamo.cuotas) {
         if (cuota.estado === 'PENDIENTE') {
-          capitalPendiente += Math.round(Number(cuota.capital) * 100);
-          interesesPendientes += Math.round(Number(cuota.interes) * 100);
+          capitalPendiente += saldoCuota(cuota).capital;
+          interesesPendientes += saldoCuota(cuota).interes;
           if ((cuota.fechaVencimiento instanceof Date ? cuota.fechaVencimiento.toISOString() : String(cuota.fechaVencimiento)).slice(0, 10) < hoy) {
-            capitalVencido += Math.round(Number(cuota.capital) * 100);
+            capitalVencido += saldoCuota(cuota).capital;
           }
         }
       }
@@ -69,7 +75,7 @@ router.get("/resumen", async (_req, res, next) => {
     const sol = (centimos: number) => (centimos / 100).toFixed(2);
     res.setHeader("Cache-Control", "no-store");
     res.json({
-      fechaCorte: new Date().toISOString(), alcance: 'TODAS_LAS_AGENCIAS',
+      fechaCorte: hoy, alcance: 'TODAS_LAS_AGENCIAS',
       clientesUnicos: clientes, prestamosRegistrados: creditos.length,
       prestamosActivos: resumenEstados.VIGENTE + resumenEstados.MOROSO + resumenEstados.EXTRAJUDICIAL,
       prestamosCancelados: resumenEstados.LIQUIDADO,
@@ -83,9 +89,14 @@ router.get("/resumen", async (_req, res, next) => {
       capitalOtorgadoHistorico: sol(capitalOtorgado),
       capitalComprometidoSinAmortizar: sol(capitalOriginalActivo),
       interesesProgramadosNoCobrados: sol(interesesProgramados),
-      pagosRecibidos: null, beneficioNeto: null,
-      reglaExtrajudicial: '360 días desde la primera cuota vencida impaga — criterio académico pendiente de confirmación',
-      nota: 'Los importes se calculan con las cuotas no pagadas registradas. No incluyen mora adicional ni equivalen a ingresos cobrados o pérdidas contables.',
+      pagosRecibidos: sol(centimos(pagos._sum.monto??0)),
+      capitalRecuperado: sol(centimos(pagos._sum.capital??0)),
+      interesesCobrados: sol(centimos(pagos._sum.interes??0)),
+      moraCobrada: sol(centimos(pagos._sum.mora??0)), moraPorCobrar:sol(moraPorCobrar),
+      pagosPorAgencia: await Promise.all(pagosPorAgencia.map(async p=>({agencia:(await prisma.agencia.findUnique({where:{id:p.agenciaId},select:{nombre:true}}))?.nombre??p.agenciaId, monto:sol(centimos(p._sum.monto??0))}))),
+      beneficioNeto: null,
+      reglaExtrajudicial: 'Judicial a los 360 días desde la primera cuota vencida impaga (regla académica)',
+      nota: 'Los pagos recibidos provienen del historial de transacciones. La mora académica pendiente no es dinero cobrado. No se calcula utilidad neta sin gastos.',
     });
   } catch (error) { next(error); }
 });

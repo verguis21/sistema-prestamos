@@ -1,3 +1,4 @@
+import { saldoCuota, saldoPrestamo } from './cobranzas.js';
 /** Estados de lectura, derivados de vencimientos y pagos registrados; nunca crean pagos. */
 export type EstadoVisibleCuota = 'PENDIENTE' | 'VENCIDA' | 'PAGADA';
 export type EstadoVisiblePrestamo = 'VIGENTE' | 'MOROSO' | 'EXTRAJUDICIAL' | 'LIQUIDADO';
@@ -8,14 +9,27 @@ export type CuotaEvaluable = {
   estado: 'PENDIENTE' | 'PAGADA';
   montoCuota: { toString(): string } | string | number;
   capital: { toString(): string } | string | number;
+  interes?: { toString(): string } | string | number;
+  capitalPagado?: { toString(): string } | string | number;
+  interesPagado?: { toString(): string } | string | number;
 };
 export type PrestamoEvaluable = {
   estado: 'ACTIVO' | 'CANCELADO';
   cuotas: readonly CuotaEvaluable[];
+  moraPendiente?: { toString(): string } | string | number;
+  moraCalculadaHasta?: Date | string | null;
+  moraSuspendidaHasta?: Date | string | null;
 };
 
 /** Fecha del negocio: se usa la zona horaria peruana, no la del servidor Render. */
-export function fechaPeru(hora: Date = new Date()): string {
+export function fechaPeru(hora?: Date): string {
+  // Reloj académico opcional, únicamente en entorno configurado de demostración.
+  if (!hora && process.env.ENABLE_DEMO_SEED === 'true' && process.env.DEMO_FECHA_CORTE) {
+    const f = process.env.DEMO_FECHA_CORTE;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(f) && new Date(f+'T00:00:00Z').toISOString().slice(0,10) === f) return f;
+    throw new Error('DEMO_FECHA_CORTE inválida');
+  }
+  hora ??= new Date();
   const partes = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(hora);
@@ -46,22 +60,23 @@ export function centimos(decimal: { toString(): string } | string | number): num
 
 export function evaluarPrestamo(prestamo: PrestamoEvaluable, hoy = fechaPeru()) {
   const cuotasVencidas = prestamo.cuotas.filter(c => estadoDeCuota(c, hoy) === 'VENCIDA');
-  const cuotasPendientes = prestamo.cuotas.filter(c => c.estado !== 'PAGADA');
+  const cuotasPendientes = prestamo.cuotas.filter(c => saldoCuota(c).total > 0);
+  const saldo = saldoPrestamo(prestamo,hoy);
   const primeraImpaga = cuotasVencidas.length
     ? cuotasVencidas.map(c => fechaIso(c.fechaVencimiento)).sort()[0]
-    : null;
+    : saldo.mora > 0 && cuotasPendientes.length === 0 ? prestamo.cuotas.map(c=>fechaIso(c.fechaVencimiento)).sort().at(-1) ?? null : null;
   const diasMora = primeraImpaga ? diasTranscurridos(primeraImpaga, hoy) : 0;
   const todasPagadas = prestamo.cuotas.length > 0 && cuotasPendientes.length === 0;
-  const estadoCalculado: EstadoVisiblePrestamo = todasPagadas || (prestamo.estado === 'CANCELADO' && cuotasPendientes.length === 0)
-    ? 'LIQUIDADO' : cuotasVencidas.length === 0 ? 'VIGENTE' : diasMora >= 360 ? 'EXTRAJUDICIAL' : 'MOROSO';
+  const estadoCalculado: EstadoVisiblePrestamo = saldo.mora === 0 && (todasPagadas || (prestamo.estado === 'CANCELADO' && cuotasPendientes.length === 0))
+    ? 'LIQUIDADO' : !primeraImpaga ? 'VIGENTE' : diasMora >= 360 ? 'EXTRAJUDICIAL' : 'MOROSO';
 
   return {
     estadoCalculado,
     diasMora,
     primeraCuotaImpaga: primeraImpaga,
     cuotasVencidas: cuotasVencidas.length,
-    importeCuotasVencidasCentimos: cuotasVencidas.reduce((s, c) => s + centimos(c.montoCuota), 0),
-    capitalDeCuotasPendientesCentimos: cuotasPendientes.reduce((s, c) => s + centimos(c.capital), 0),
+    importeCuotasVencidasCentimos: cuotasVencidas.reduce((s, c) => s + saldoCuota(c).total, 0),
+    capitalDeCuotasPendientesCentimos: cuotasPendientes.reduce((s, c) => s + saldoCuota(c).capital, 0),
   };
 }
 

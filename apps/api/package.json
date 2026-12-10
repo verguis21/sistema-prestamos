@@ -7,7 +7,10 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/src/server.js",
-    "postinstall": "prisma skills sync || exit 0"
+    "postinstall": "prisma skills sync || exit 0",
+    "test": "npm run build && node --test dist/src/tests/*.test.js",
+    "seed:cartera": "node dist/src/scripts/seed-cartera-academica.js",
+    "test:integracion-demo": "node dist/src/scripts/verificar-cartera-demo.js"
   },
   "keywords": [],
   "author": "",
