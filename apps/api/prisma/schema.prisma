@@ -27,6 +27,7 @@ enum MedioPago {
   EFECTIVO
   YAPE
   TRANSFERENCIA
+  TARJETA
 }
 
 enum EstadoCuota {
@@ -43,6 +44,7 @@ model Agencia {
 
   trabajadores      Trabajador[]
   pagos             Pago[]
+  cobrosProntoPaga  CobroProntoPaga[]
   prestamos         Prestamo[]
   clientesAtendidos ClienteAgencia[]
 }
@@ -60,6 +62,7 @@ model Trabajador {
 
   agencia    Agencia          @relation(fields: [agenciaId], references: [id])
   pagos      Pago[]
+  cobrosProntoPaga CobroProntoPaga[]
   prestamos  Prestamo[]
   atenciones ClienteAgencia[]
 
@@ -145,6 +148,7 @@ model Prestamo {
   moraCalculadaHasta DateTime? @db.Date
   moraSuspendidaHasta DateTime? @db.Date
   pagos Pago[]
+  cobrosProntoPaga CobroProntoPaga[]
 
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
@@ -175,6 +179,7 @@ model Cuota {
   capitalPagado Decimal @default(0) @db.Decimal(12, 2)
   interesPagado Decimal @default(0) @db.Decimal(12, 2)
   pagos Pago[]
+  cobrosProntoPaga CobroProntoPaga[]
 
   estado   EstadoCuota @default(PENDIENTE)
   creadaEn DateTime    @default(now())
@@ -209,4 +214,44 @@ model Pago {
   @@index([prestamoId, fechaPago])
   @@index([cuotaId])
   @@index([agenciaId])
+}
+
+model CobroProntoPaga {
+  id           String   @id
+  prestamoId   String
+  cuotaId      String
+  trabajadorId String
+  agenciaId    String
+  monto        Decimal  @db.Decimal(16, 2)
+  medio        MedioPago
+  ambiente     String
+  uid          String?  @unique
+  url          String?
+  estado       String   @default("PENDIENTE")
+  creadoEn     DateTime @default(now())
+  prestamo     Prestamo @relation(fields: [prestamoId], references: [id])
+  cuota        Cuota @relation(fields: [cuotaId], references: [id])
+  trabajador   Trabajador @relation(fields: [trabajadorId], references: [id])
+  agencia      Agencia @relation(fields: [agenciaId], references: [id])
+
+  @@index([prestamoId, cuotaId, creadoEn])
+}
+
+model OrdenMercadoPago {
+  id           String   @id
+  prestamoId   String
+  cuotaId      String
+  trabajadorId String
+  agenciaId    String
+  monto        Decimal  @db.Decimal(16, 2)
+  modo         String
+  medio        MedioPago
+  proveedorId  String?  @unique
+  url          String?
+  estado       String   @default("PENDIENTE")
+  motivo       String?
+  solicitud    Json
+  creadoEn     DateTime @default(now())
+
+  @@index([prestamoId, cuotaId, modo, creadoEn])
 }

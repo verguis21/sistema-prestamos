@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import { configMercadoPagoOrders, crearOrdenMercadoPago, firmaWebhookMercadoPago,
+  leerOrdenMercadoPago, prepararOrdenMercadoPago, resultadoOrden } from '../modules/prestamos/mercado-pago-orders.js';
+
+const entorno = {
+  MERCADO_PAGO_MODO: 'prueba', ENABLE_DEMO_SEED: 'true', DEMO_DATABASE_CONFIRMATION: 'BASE_AISLADA',
+  MERCADO_PAGO_ACCESS_TOKEN: 'token-ficticio', MERCADO_PAGO_SELLER_ID: '123',
+  MERCADO_PAGO_APP_ID: '456', MERCADO_PAGO_WEBHOOK_SECRET: 'secreto-ficticio', WEB_ORIGIN: 'https://demo.example.com',
+};
+const config = configMercadoPagoOrders(entorno)!;
+const referencia = randomUUID();
+const id = 'ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9';
+const orden = {
+  id, external_reference: referencia, currency: 'PEN', user_id: '123', integration_data: { application_id: '456' },
+  status: 'processed', status_detail: 'accredited', total_amount: '5.00', total_paid_amount: '5.00',
+  checkout_url: `https://www.mercadopago.com.pe/checkout/v1/redirect?order_id=${id}`,
+  transactions: { payments: [{ id: 'PAY001', status: 'processed', status_detail: 'accredited',
+    paid_amount: '5.00', payment_method: { id: 'visa', type: 'credit_card' } }] },
+} as const;
+
+test('las credenciales de prueba y producción quedan separadas por la base académica', () => {
+  assert.ok(config);
+  assert.equal(configMercadoPagoOrders({ ...entorno, ENABLE_DEMO_SEED: 'false' }), null);
+  assert.equal(configMercadoPagoOrders({ ...entorno, MERCADO_PAGO_MODO: 'produccion' }), null);
+});
+
+test('no prepara un cobro por debajo del mínimo ni habilita reintentos de checkout', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json([
+    { id: 'visa', payment_type_id: 'credit_card', status: 'active', min_allowed_amount: 3 },
+    { id: 'debvisa', payment_type_id: 'debit_card', status: 'active', min_allowed_amount: 3 },
+    { id: 'yape', payment_type_id: 'debit_card', status: 'active', min_allowed_amount: 1 },
+  ]));
+  assert.deepEqual(await prepararOrdenMercadoPago(config, referencia, 100, 'TARJETA'),
+    { ok: false, mensaje: 'El mínimo informado por Mercado Pago para este medio es S/ 3.00.' });
+  const permitido = await prepararOrdenMercadoPago(config, referencia, 500, 'TARJETA');
+  assert.ok(permitido.ok);
+  assert.equal(permitido.cuerpo?.config.online.retries.allowed, false);
+  assert.equal(permitido.cuerpo?.total_amount, '5.00');
+  assert.deepEqual(permitido.cuerpo.config.payment_method.not_allowed_ids, ['yape']);
+  const yape = await prepararOrdenMercadoPago(config, referencia, 100, 'YAPE');
+  assert.ok(yape.ok);
+  assert.deepEqual(yape.cuerpo.config.payment_method.not_allowed_ids, ['debvisa']);
+});
+
+test('reusa la clave de idempotencia y confirma solo el importe y medio de la orden', async t => {
+  let respuesta: unknown = orden;
+  t.mock.method(globalThis, 'fetch', async (_url: string, opciones?: RequestInit) => {
+    if (opciones?.method === 'POST') assert.equal(new Headers(opciones.headers).get('X-Idempotency-Key'), referencia);
+    return Response.json(respuesta);
+  });
+  assert.equal((await crearOrdenMercadoPago(config, referencia, {})).proveedorId, id);
+  const verificada = await leerOrdenMercadoPago(config, id);
+  assert.equal(resultadoOrden(verificada, 500, 'TARJETA').estado, 'ACREDITADO');
+  assert.equal(resultadoOrden(verificada, 500, 'YAPE').estado, 'REVISION');
+  assert.throws(() => resultadoOrden(verificada, 100, 'TARJETA'));
+  respuesta = { ...orden, user_id: 'otro' };
+  await assert.rejects(leerOrdenMercadoPago(config, id));
+});
+
+test('valida la firma de la notificación y rechaza un id alterado', () => {
+  const ts = '1742505638683';
+  const requestId = 'prueba-http';
+  const hash = createHmac('sha256', config.secreto).update(`id:${id.toLowerCase()};request-id:${requestId};ts:${ts};`).digest('hex');
+  assert.equal(firmaWebhookMercadoPago(config, id, requestId, `ts=${ts},v1=${hash}`), true);
+  assert.equal(firmaWebhookMercadoPago(config, id + 'A', requestId, `ts=${ts},v1=${hash}`), false);
+});

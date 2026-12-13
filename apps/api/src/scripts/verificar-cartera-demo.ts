@@ -61,6 +61,7 @@ assert.equal(Number(r.pago.capital),1);
 assert.equal(Number(r.pago.interes),0);
 assert.equal(Number(r.pago.mora),0);
 assert.equal(Number(posterior.saldoCapitalCentimos),Number(anterior.saldoCapitalCentimos)-(anterior.pagos.some((p:any)=>p.id===r.pago.id)?0:100));
+assert.equal(posterior.moraCentimos, anterior.moraCentimos);
 // Otros medios y pago completo de una cuota de una sucursal distinta.
 const otraDetalle=(await req('/api/prestamos/'+otra.prestamos[0].id,trujillo)).prestamo;
 const otraCuota=otraDetalle.cuotas[0];

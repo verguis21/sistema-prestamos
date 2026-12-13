@@ -1,4 +1,4 @@
-import { API_BASE } from './api'
+import { API_BASE, DEMO_EXPOSICION_LOCAL } from './api'
 import marcaCreditos from './assets/marca-creditos.svg'
 import { useEffect, useState, type FormEvent } from 'react'
 import './App.css'
@@ -192,9 +192,11 @@ function App() {
       </section>
       <section className="form-panel">
         <div className="form-wrap">
-          <span className="eyebrow">ACCESO AL SISTEMA</span>
+          <span className="eyebrow">{DEMO_EXPOSICION_LOCAL ? 'DEMO DE EXPOSICIÓN' : 'ACCESO AL SISTEMA'}</span>
           <h2>Iniciar sesión</h2>
-          <p className="muted">Accede de forma segura a tus herramientas de trabajo.</p>
+          {DEMO_EXPOSICION_LOCAL
+            ? <p className="muted">Usa tu cuenta de exposición. Para ingresar con tu cuenta habitual, abre el <a href="http://localhost:5173/">sistema local habitual</a>.</p>
+            : <p className="muted">Accede de forma segura a tus herramientas de trabajo.</p>}
           <form onSubmit={ingresar}>
             <label htmlFor="correo">Correo institucional o de acceso</label>
             <input id="correo" type="email" autoComplete="username" required value={correo} onChange={e => setCorreo(e.target.value)} placeholder="asesor@ejemplo.com" />

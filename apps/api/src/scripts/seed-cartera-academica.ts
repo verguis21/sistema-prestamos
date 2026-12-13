@@ -31,8 +31,8 @@ async function main() {
     return {agencia,trabajador};
   }));
   await prisma.trabajador.upsert({where:{correo:'cartera.gerente@example.com'},update:{},create:{nombres:'Gerente',apellidos:'Demo',correo:'cartera.gerente@example.com',passwordHash,rol:'GERENTE',agenciaId:usuarios[0].agencia.id}});
-  const casos=[
-    {nombre:'Vence Hoy',fecha:hoy,sucursal:0,plazo:3},
+  const casos: { nombre: string; fecha: string; sucursal: number; plazo: number; pagado?: boolean; capitalCentimos?: number }[] = [
+    {nombre:'Vence Hoy',fecha:hoy,sucursal:0,plazo:3,capitalCentimos:7_500_000},
     {nombre:'Vence Semana',fecha:semanaFin===hoy?sumarDias(hoy,1):semanaFin,sucursal:0,plazo:3},
     {nombre:'Moroso',fecha:sumarDias(hoy,-8),sucursal:0,plazo:3},
     {nombre:'Judicial',fecha:sumarDias(hoy,-360),sucursal:0,plazo:1},
@@ -40,7 +40,11 @@ async function main() {
     {nombre:'Futuro',fecha:sumarDias(hoy,40),sucursal:0,plazo:3},
     ...ciudades.slice(1).map((c,i)=>({nombre:'Otra '+c,fecha:hoy,sucursal:i+1,plazo:3})),
     {nombre:'Vigente',fecha:sumarDias(hoy,12),sucursal:0,plazo:3},
-    {nombre:'Moroso Mes Anterior',fecha:sumarDias(hoy,-40),sucursal:0,plazo:3}
+    {nombre:'Moroso Mes Anterior',fecha:sumarDias(hoy,-40),sucursal:0,plazo:3},
+    {nombre:'Cuota pequeña de hoy',fecha:hoy,sucursal:0,plazo:3,capitalCentimos:600},
+    {nombre:'Cuota pequeña vencida',fecha:sumarDias(hoy,-12),sucursal:0,plazo:3,capitalCentimos:600},
+    {nombre:'Préstamo de un sol',fecha:hoy,sucursal:0,plazo:1,capitalCentimos:100},
+    {nombre:'Vencido de cuatro soles',fecha:sumarDias(hoy,-12),sucursal:0,plazo:2,capitalCentimos:400}
   ];
   for (const [i,caso] of casos.entries()) {
     const {agencia,trabajador}=usuarios[caso.sucursal];
@@ -52,18 +56,19 @@ async function main() {
     const anterior=await prisma.cliente.findUnique({where:{numeroDocumento:doc}});
     if(anterior && anterior.id!==clienteId) throw new Error('Documento demo en conflicto.');
     const fechaPrestamo=sumarDias(caso.fecha,-30);
-    const cronograma=generarCronograma(i===0?7_500_000:100_000,caso.plazo,fechaPrestamo);
+    const capitalCentimos = caso.capitalCentimos ?? 100_000;
+    const cronograma=generarCronograma(capitalCentimos,caso.plazo,fechaPrestamo);
     await prisma.$transaction(async tx=>{
       const cliente=await tx.cliente.upsert({where:{id:clienteId},update:{},create:{id:clienteId,tipoDocumento:'DNI',numeroDocumento:doc,nombres:'DEMO',apellidos:caso.nombre,proveedorIdentidad:'DEMO_ACADEMICO'}});
       await tx.clienteAgencia.upsert({where:{clienteId_agenciaId:{clienteId:cliente.id,agenciaId:agencia.id}},update:{},create:{clienteId:cliente.id,agenciaId:agencia.id,trabajadorId:trabajador.id}});
       await tx.prestamo.create({data:{
-        id,clienteId:cliente.id,agenciaId:agencia.id,trabajadorId:trabajador.id,monto:((i===0?7_500_000:100_000)/100).toFixed(2),plazoMeses:caso.plazo,
+        id,clienteId:cliente.id,agenciaId:agencia.id,trabajadorId:trabajador.id,monto:(capitalCentimos/100).toFixed(2),plazoMeses:caso.plazo,
         fechaPrestamo:convertirFecha(fechaPrestamo),tipoDocumentoOperacion:'DNI',numeroDocumentoOperacion:doc,
-        cuotaFija:cronograma.cuotaFija,interesTotal:cronograma.interesTotal,montoTotal:cronograma.montoTotal,estado:'pagado' in caso&&caso.pagado?'CANCELADO':'ACTIVO',
+        cuotaFija:cronograma.cuotaFija,interesTotal:cronograma.interesTotal,montoTotal:cronograma.montoTotal,estado:caso.pagado?'CANCELADO':'ACTIVO',
         cuotas:{create:cronograma.cuotas.map(c=>({...c,id:uid('cuota'+i+'-'+c.numeroCuota),fechaVencimiento:convertirFecha(c.fechaVencimiento),
-          estado:'pagado' in caso&&caso.pagado?'PAGADA':'PENDIENTE',capitalPagado:'pagado' in caso&&caso.pagado?c.capital:'0',interesPagado:'pagado' in caso&&caso.pagado?c.interes:'0'}))}
+          estado:caso.pagado?'PAGADA':'PENDIENTE',capitalPagado:caso.pagado?c.capital:'0',interesPagado:caso.pagado?c.interes:'0'}))}
       }});
-      if('pagado' in caso&&caso.pagado) {
+      if(caso.pagado) {
         const c=cronograma.cuotas[0];
         await tx.pago.create({data:{id:uid('pago'+i),claveOperacion:uid('operacion'+i),prestamoId:id,cuotaId:uid('cuota'+i+'-1'),agenciaId:agencia.id,trabajadorId:trabajador.id,fechaPago:convertirFecha(caso.fecha),
           medio:'EFECTIVO',monto:c.montoCuota,capital:c.capital,interes:c.interes,mora:'0',capitalPendiente:'0',moraPendiente:'0'}});

@@ -725,6 +725,15 @@ input:focus-visible,select:focus-visible,button:focus-visible { outline:3px soli
 .recibo-datos dt { color:#4b6357; }
 .recibo-datos dd { margin:0; overflow-wrap:anywhere; }
 @media print { .recibo-page { box-shadow:none; border:0; } .recibo-datos { font-size:12pt; } }
+.contrato-page .recibo-datos { padding-inline:0; }
+.contrato-page > p { max-width:75ch; }
+.contrato-firmas { display:flex; flex-wrap:wrap; gap:32px; margin:50px 0 32px; break-inside:avoid; }
+.contrato-firmas p { border-top:1px solid currentColor; padding-top:6px; margin:0; flex:1 1 180px; text-align:center; }
+@media print {
+  .contrato-page .recibo-datos { gap:6px 14px; font-size:10pt; }
+  .contrato-page > p, .contrato-firmas { font-size:10pt; }
+  .contrato-firmas { margin-top:34px; margin-bottom:18px; }
+}
 .prestamos-view .clients-grid[hidden] { display:none !important; }
 .prestamos-view > .loan-list-card { margin-top:20px; }
 .loan-search-form { grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr); }

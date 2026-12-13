@@ -60,8 +60,8 @@
 | CP07 | Buscar 90000006 | Préstamo futuro, no en lista inicial |
 | CP08 | Buscar 90000009 como Trujillo | Préstamo de Piura visible por búsqueda |
 | CP09 | Pagar parcialmente cuota vencida en CP04 | Capital disminuye, interés y mora se conservan si el importe no supera capital de cuota, mora se suspende |
-| CP10 | Avanzar fecha de corte antes del siguiente vencimiento, reiniciar | Mora congelada |
-| CP11 | Avanzar fecha al siguiente vencimiento | Si hay atraso, mora reanudada sobre capital reducido |
+| CP10 | Avanzar la fecha de corte antes del siguiente vencimiento, después de amortizar | La mora acumulada queda congelada |
+| CP11 | Avanzar la fecha de corte al siguiente vencimiento | Si persiste el atraso, se agrega un día de mora sobre el capital reducido |
 | CP12 | Pagar saldo cuota + mora | Distribución capital → interés → mora; cuota pagada negra |
 | CP13 | Desde Piura, buscar 90000003 y abonar | Receptor Piura, origen Trujillo, ambos visibles en comprobante |
 | CP14 | Pagar en efectivo, Yape, transferencia | Todos registrados, referencia requerida para digitales |
@@ -71,6 +71,11 @@
 | CP18 | Gerente | Total recibido y desglose por sucursal receptora, saldos parciales reales |
 | CP19 | Asesor intenta ruta gerencial | 403; autenticación intacta |
 | CP20 | Buscar 90000011 y 90000012 | Vigente neutro de diciembre y moroso de un mes anterior, ambos visibles al inicio |
+| CP21 | Guardar un préstamo, abrir **Ver contrato**, imprimir y volver a consultarlo desde la cartera | El contrato académico muestra el mismo número de préstamo, sus condiciones originales, el anexo de cuotas y los espacios para firmas |
+| CP22 | Buscar 90000013 | Préstamo de S/ 6,00 en 3 cuotas. La primera vence el día del corte y se puede pagar desde su cronograma. |
+| CP23 | Buscar 90000014 y seleccionar la primera cuota | Préstamo de S/ 6,00 en 3 cuotas. La primera venció el mes anterior. Se puede abonar o liquidar el saldo que muestra el formulario. |
+| CP24 | Buscar 90000015 y pagar la única cuota | Capital de S/ 1,00 y pago de S/ 1,02 al corte del 9 de diciembre. |
+| CP25 | Buscar 90000016 y pagar la primera cuota vencida | Capital de S/ 4,00. Se puede abonar S/ 1,00 o pagar la cuota más la mora indicada en el cronograma, por un total menor de S/ 5,00 al corte. |
 
 ## Historias de usuario y criterios de aceptación
 
@@ -90,11 +95,11 @@
 
 ## Reanudar la demostración configurada en este equipo
 
-Desde `apps/api`, inicia el contenedor PostgreSQL existente y la API. El archivo local ignorado por Git conserva las variables de la demo y la contraseña en `DEMO_CARTERA_PASSWORD`.
+Desde `apps/api`, inicia el contenedor PostgreSQL existente y la API. El archivo local ignorado por Git conserva las variables de la demo y la contraseña en `DEMO_CARTERA_PASSWORD`. La base `prestamos_exposicion_dic2026` contiene los casos para la regla de mora por mes calendario.
 
 ```powershell
 docker start prestamos-act20-0a81206f
-node --env-file=.env.academico.local dist/src/server.js
+node --env-file=.env.exposicion.local dist/src/server.js
 ```
 
 Desde `apps/web`, inicia Vite en otra terminal y abre [la demostración local](http://localhost:5174/).
@@ -103,6 +108,52 @@ Desde `apps/web`, inicia Vite en otra terminal y abre [la demostración local](h
 $env:VITE_API_URL='http://localhost:3040'
 npm run dev -- --host localhost --port 5174 --strictPort
 ```
+
+La demo usa las cuentas `cartera.*@example.com`. Para consultar la base original con la versión compatible que quedó levantada en este equipo, usa [la web local habitual](http://localhost:5176/) y tus credenciales habituales.
+
+## Mercado Pago para la exposición
+
+1. En [Tus integraciones](https://www.mercadopago.com.pe/developers/panel/app), crea una aplicación **Checkout Pro** para Perú. Si el portal te permite elegir API, selecciona **Preferences**, que usa el módulo de prueba. [Crear una aplicación](https://www.mercadopago.com.pe/developers/es/docs/checkout-pro-preferences/create-application)
+2. Guarda el **Access Token de prueba**, el **ID del vendedor de prueba** y el **correo del comprador de prueba** de Perú en `apps/api/.env.exposicion.local`. [Cuentas de prueba](https://www.mercadopago.com.pe/developers/es/docs/checkout-pro-preferences/test-accounts)
+
+   ```dotenv
+   MERCADO_PAGO_TEST_ACCESS_TOKEN=
+   MERCADO_PAGO_TEST_SELLER_ID=
+   MERCADO_PAGO_TEST_BUYER_EMAIL=
+   ```
+
+3. Reinicia la API académica y abre **Ver cronograma → Pagar → Mercado Pago** en la demo. Usa una cuota con saldo suficiente, como la cuota 1 del DNI ficticio 90000012 para S/ 5. Genera el checkout, paga con la cuenta compradora ficticia y vuelve a pulsar **Consultar estado**. Para un checkout nuevo, la API verifica la aprobación de Mercado Pago, registra un solo abono en la cuota seleccionada y abre el comprobante interno. Puedes recuperar el enlace volviendo a abrir la misma cuota en el mismo perfil de navegador. [Compras de prueba](https://www.mercadopago.com.pe/developers/es/docs/checkout-pro-preferences/integration-test/test-purchases)
+4. Si una compra de prueba aprobada quedó fuera del historial, abre la cuota que pagaste y usa **Recuperar pago de prueba anterior** con el número de operación de Mercado Pago. La API verifica el pago antes de registrar el abono.
+5. Para evaluar cobros reales, confirma con Mercado Pago si la cuenta y el rubro permiten cobrar cuotas de préstamos. Comprueba el mínimo de tarjeta y Yape para la cuenta de vendedor. [Mínimos por medio](https://www.mercadopago.com.pe/developers/es/reference/online-payments/checkout-pro-preferences/payment-methods/get)
+
+### Mercado Pago Orders en Render y Vercel
+
+La app utiliza el mismo flujo de Orders en prueba y producción. Configura una aplicación Checkout Pro con API de Orders y guarda su Access Token, ID de vendedor, ID de aplicación y secreto de Webhooks en las variables privadas de Render. Vercel usa el mismo formulario y solo necesita la URL de la API mediante `VITE_API_URL`. [Activación de producción](https://www.mercadopago.com.pe/developers/es/docs/checkout-pro-orders/go-to-production)
+
+- Para prueba, usa `MERCADO_PAGO_MODO=prueba` con credenciales de prueba y una base académica. Las credenciales de la aplicación anterior de Preferences sirven para su flujo de prueba existente.
+- Para producción, usa `MERCADO_PAGO_MODO=produccion` con la cuenta habilitada para la actividad del sistema y `WEB_ORIGIN` igual al origen HTTPS de Vercel. En Mercado Pago registra la URL HTTPS de Render terminada en `/api/webhooks/mercado-pago` y selecciona el evento **Order**. [Notificaciones](https://www.mercadopago.com.pe/developers/es/docs/checkout-pro-orders/notifications)
+- Antes de cambiar el despliegue de `master`, verifica el respaldo restaurable de la base habitual y las migraciones pendientes. Ejecuta las migraciones primero y comprueba después el acceso, la cartera y las cuotas con la versión nueva. El código de prueba requiere una base académica y las cuentas ficticias se cargan únicamente allí.
+- El formulario consulta el mínimo que Mercado Pago publica para el medio elegido antes de crear una orden. Al recuperar una orden pendiente se conserva su referencia y se reutiliza su clave de idempotencia. Si el proveedor reporta un rechazo por seguridad o por demasiados intentos, consulta el código de rechazo en el panel antes de hacer otro cobro. [Estados de una orden](https://www.mercadopago.com.pe/developers/es/docs/checkout-pro-orders/payment-management/status/order-status)
+
+## ProntoPaga como alternativa empresarial
+
+La vista previa de ProntoPaga quedó levantada en [localhost:5177](http://localhost:5177/) con la API académica en `3041`. Para reiniciar ese par, usa los comandos de la demo con `PORT=3041` y `WEB_ORIGIN=http://localhost:5177` en el proceso de la API, y `VITE_API_URL=http://localhost:3041`, `VITE_EXPOSICION_LOCAL=true` y  `--port 5177` en Vite.
+
+1. Solicita a [ProntoPaga](https://prontopaga.com/) la afiliación de un comercio peruano para **cobranza de cuotas de préstamos**. Pide que habiliten **tarjeta de débito/crédito** y **Botón Yape One Shot para web**. Confirma la comisión total por un cobro de S/ 1 y de S/ 5, cuánto debes acumular para que te depositen el dinero y qué requisitos debes cumplir para recibir credenciales de producción. [Límites publicados en Perú](https://docs.prontopaga.com/docs/transaction-limits)
+2. Pide el **Bearer Token** y la **Secret Key de sandbox**. Guarda los valores en `apps/api/.env.exposicion.local`, sin pasarlos por el chat ni por Git. Para recibir la notificación en la API de exposición, necesitas una URL HTTPS pública que apunte a esa API. Usa la URL HTTPS de la web de exposición como destino de retorno. [Entornos de ProntoPaga](https://docs.prontopaga.com/docs/environments)
+
+   ```dotenv
+   PRONTO_PAGA_AMBIENTE=sandbox
+   PRONTO_PAGA_BEARER_TOKEN=<token-sandbox>
+   PRONTO_PAGA_SECRET_KEY=<clave-sandbox>
+   PRONTO_PAGA_API_PUBLICA=<url-https-de-la-api-de-exposicion>
+   PRONTO_PAGA_WEB_PUBLICA=<url-https-de-la-web-de-exposicion>
+   ```
+
+3. Aplica las migraciones de Prisma a la base académica aislada si le falta `20261213000000_prontopaga`, compila la API y reiníciala con `.env.exposicion.local`. ProntoPaga recibirá la URL `/api/webhooks/prontopaga` al crear cada cobro.
+4. En la vista previa local, entra como asesor y abre **Ver cronograma → Pagar → ProntoPaga**. Elige una cuota ficticia con saldo suficiente, escribe **S/ 1,00** y usa los [datos de prueba de Perú](https://docs.prontopaga.com/docs/test-data-cards-peru). Para tarjeta, abre el enlace generado. Para Yape, el botón solicita la aprobación en Yape. La documentación de sandbox indica que algunos medios requieren que soporte simule la confirmación.
+5. Al llegar la confirmación, actualiza el cronograma o pulsa **Consultar estado** y verifica **Ver comprobante**. Deben coincidir el importe, el medio y la cuota. Repite la consulta y comprueba que hay un solo abono. Si la cuota cambió mientras el cliente pagaba y ya no se puede aplicar el importe, consulta la operación en el panel del proveedor antes de realizar otro cobro.
+6. Tras completar la certificación de ProntoPaga, configura un entorno productivo autorizado con `PRONTO_PAGA_AMBIENTE=produccion`, credenciales de producción, la API HTTPS de Render y la web HTTPS de Vercel. La base de ese entorno debe tener las migraciones de cobranza y ProntoPaga. Haz los primeros cobros reales de S/ 1 y S/ 5 con los medios habilitados antes de la exposición. [Certificación y producción](https://docs.prontopaga.com/docs/environments)
 
 ## Archivos y migración
 - `apps/api/prisma/schema.prisma` + `migrations/20261209000000_cobranzas_academicas/migration.sql`: nuevas columnas y tabla Pago. Se conservan migraciones previas; cuotas históricas PAGADA se reconocen con capital/interés liquidados, no se fabrican comprobantes históricos.
@@ -145,6 +196,6 @@ git push -u origin actualizacion-20-cobranzas
 - **Web.** `npm run build` y `npm run lint` finalizaron correctamente.
 - **Integración HTTP.** Dos ejecuciones consecutivas de `npm run test:integracion-demo` con los casos ampliados aprobaron cartera, cinco sucursales, pago intersucursal, concurrencia idempotente, conflicto de clave, los tres medios, liquidación de la cuota, historial y roles.
 - **Navegador.** Chrome verificó inicio de sesión, cartera y filtros, clientes, cronograma, pago intersucursal por Yape, comprobante en historial, impresión en PDF, diseño móvil de 390 px y resumen gerencial. Se simuló un capital de S/ 75 000 a 72 cuotas con fechas anterior y futura.
+- **Corte académico.** Las pruebas de cobranzas comprueban que la mora se reanuda en el siguiente vencimiento y se calcula sobre el capital reducido.
 - **Recuperación de una operación.** Se registró y liquidó un préstamo de S/ 0,01 desde Chrome. Tras una pérdida simulada de conexión en la consulta posterior al cobro, la web confirmó el registro y permitió recuperar el único comprobante desde el historial.
-- **Corte académico.** El caso 90000003 conservó S/ 80,00 de mora al 30 de diciembre. El 31 se agregó un día de mora sobre el capital que quedó tras los pagos. La API habitual de la demo quedó en el corte del 9 de diciembre.
 - **Despliegue.** La portada pública y `/api/health` respondieron HTTP 200. El CORS autorizó el origen de Vercel y la web pública apunta al backend de Render. El diagnóstico público de PostgreSQL respondió HTTP 503. La publicación académica requiere servicios y base de datos de demostración identificados y acceso a sus paneles. [API de Render](https://sistema-prestamos-api-kr18.onrender.com/api/health), [diagnóstico de PostgreSQL](https://sistema-prestamos-api-kr18.onrender.com/api/health/db) y [web de Vercel](https://sistema-prestamos-xi.vercel.app/).

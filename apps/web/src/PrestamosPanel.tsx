@@ -1,4 +1,4 @@
-import { API_BASE } from './api'
+import { API_BASE, DEMO_EXPOSICION_LOCAL } from './api'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 type Trabajador = { agencia: { nombre: string } }
@@ -11,7 +11,8 @@ type Preview = { cronograma: Cronograma; documentoOperacion: DocumentoOperacion 
 type EstadoPrestamoVisible = 'VIGENTE' | 'MOROSO' | 'EXTRAJUDICIAL' | 'LIQUIDADO'
 type PrestamoLista = { color: string; proximoVencimiento: string | null; saldoCapitalCentimos: number; moraCentimos: number; estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; id: string; fechaPrestamo: string; monto: string; plazoMeses: number; cuotaFija: string; estado: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; cliente: { nombres: string; apellidos: string; numeroDocumento: string; tipoDocumento: TipoDocumento }; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string } }
 type Pago = { id:string; fechaPago:string; medio:string; referencia:string|null; monto:string; capital:string; interes:string; mora:string; capitalPendiente:string; moraPendiente:string; agencia:{nombre:string}; cuota:{numeroCuota:number}; trabajador:{nombres:string;apellidos:string} }
-type Detalle = { fechaCorte:string; saldoCapitalCentimos:number; moraCentimos:number; saldoTotalCentimos:number; pagos:Pago[]; estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; importeCuotasVencidasCentimos: number; id: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; monto: string; fechaPrestamo: string; plazoMeses: number; cuotaFija: string; interesTotal: string; montoTotal: string; baseDias: number; diasPeriodo: number; cliente: Cliente; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string }; cuotas: Fila[] }
+type CobroProntoPaga = { id: string; url: string | null; medio: 'TARJETA' | 'YAPE'; referencia: string | null; estado: 'PENDIENTE' | 'APLICADO' | 'RECHAZADO' | 'REVISION'; pagoId?: string }
+type Detalle = { fechaCorte:string; saldoCapitalCentimos:number; moraCentimos:number; saldoTotalCentimos:number; pagos:Pago[]; estadoCalculado: EstadoPrestamoVisible; diasMora: number; cuotasVencidas: number; importeCuotasVencidasCentimos: number; id: string; tipoDocumentoOperacion: TipoDocumento | null; numeroDocumentoOperacion: string | null; monto: string; fechaPrestamo: string; plazoMeses: number; cuotaFija: string; interesTotal: string; montoTotal: string; tea: string; baseDias: number; diasPeriodo: number; cliente: Cliente; empresa?: { razonSocial: string; ruc: string } | null; agencia: { nombre: string }; cuotas: Fila[] }
 type EstadoFiltro = 'INICIAL' | 'TODOS' | 'HOY' | 'SEMANA' | EstadoPrestamoVisible
 type PaginaPrestamos = { fechaCorte:string; prestamos: PrestamoLista[]; total: number; pagina: number; porPagina: number; totalPaginas: number }
 
@@ -55,6 +56,201 @@ function estadoVisible(cuota: Fila): 'Pagada' | 'Vencida' | 'Pendiente' {
   return cuota.fechaVencimiento.slice(0, 10) < fechaLocal() ? 'Vencida' : 'Pendiente'
 }
 
+function MercadoPagoPrueba({ prestamoId, cuotaId, numeroCuota, saldo, peticion, mostrarComprobante }: {
+  prestamoId: string; cuotaId: string; numeroCuota: number; saldo: number;
+  peticion: <T>(url: string, opciones?: RequestInit) => Promise<T>;
+  mostrarComprobante: (pagoId: string) => Promise<void>;
+}) {
+  type Estado = 'APROBADO' | 'PENDIENTE' | 'RECHAZADO'
+  type Checkout = { url: string; comprobacion: string }
+  const claveCheckout = `mercado-pago-prueba:${prestamoId}:${cuotaId}`
+  const [monto, setMonto] = useState('1.00')
+  const [checkout, setCheckout] = useState<Checkout | null>(() => {
+    try {
+      const guardado = JSON.parse(localStorage.getItem(claveCheckout) ?? 'null')
+      if (typeof guardado?.comprobacion !== 'string' || typeof guardado?.url !== 'string') return null
+      const url = new URL(guardado.url)
+      return url.protocol === 'https:' && ['www.mercadopago.com.pe', 'www.mercadopago.com'].includes(url.host) ? guardado : null
+    } catch { return null }
+  })
+  const [estado, setEstado] = useState<Estado | null>(null)
+  const [operacion, setOperacion] = useState('')
+  const [error, setError] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const maximo = Math.min(5, saldo)
+  const ruta = `/api/prestamos/${prestamoId}/checkout-prueba`
+
+  function recordarCheckout(datos: Checkout | null) {
+    setCheckout(datos)
+    try {
+      if (datos) localStorage.setItem(claveCheckout, JSON.stringify(datos))
+      else localStorage.removeItem(claveCheckout)
+    } catch { /* La consulta sigue disponible en esta pantalla si el navegador bloquea el almacenamiento. */ }
+  }
+
+  async function generar(e: FormEvent) {
+    e.preventDefault()
+    if (ocupado || checkout) return
+    setOcupado(true); setError('')
+    try {
+      recordarCheckout(await peticion<Checkout>(ruta, {
+        method: 'POST', body: JSON.stringify({ cuotaId, monto }),
+      }))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo abrir Mercado Pago.')
+    } finally { setOcupado(false) }
+  }
+
+  async function consultar() {
+    if (!checkout || ocupado) return
+    setOcupado(true); setError('')
+    try {
+      const respuesta = await peticion<{ estado: Estado; pagoId?: string }>(`${ruta}/estado`, {
+        method: 'POST', body: JSON.stringify({ comprobacion: checkout.comprobacion }),
+      })
+      setEstado(respuesta.estado)
+      if (respuesta.pagoId) await mostrarComprobante(respuesta.pagoId)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo consultar el pago de prueba.')
+    } finally { setOcupado(false) }
+  }
+
+  async function recuperar() {
+    if (ocupado || !/^\d{1,20}$/.test(operacion.trim())) return
+    setOcupado(true); setError('')
+    try {
+      const resultado = await peticion<{ pagoId: string }>(`${ruta}/recuperar`, {
+        method: 'POST', body: JSON.stringify({ cuotaId, operacion: operacion.trim() }),
+      })
+      await mostrarComprobante(resultado.pagoId)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo recuperar el pago de prueba.')
+    } finally { setOcupado(false) }
+  }
+
+  return <form className="client-card pago-form no-print" aria-labelledby="mercado-pago-prueba-title" onSubmit={generar}>
+    <h2 id="mercado-pago-prueba-title">Mercado Pago · prueba de la cuota {numeroCuota}</h2>
+    <p className="muted">Paga con el comprador de prueba y vuelve a consultar el estado para registrar el abono.</p>
+    {maximo < 1 && !checkout && <p>El saldo disponible es menor a S/ 1.</p>}
+    {maximo >= 1 && !checkout && <>
+      <label htmlFor="mercado-pago-importe">Importe de prueba (S/)</label>
+      <input id="mercado-pago-importe" type="number" min="1" max={maximo} step="0.01"
+        value={monto} onChange={e => setMonto(e.target.value)} disabled={ocupado} required />
+      <div className="pago-acciones">
+        <button type="submit" className="refresh-list" disabled={ocupado}>Generar checkout de prueba</button>
+      </div>
+    </>}
+    {checkout && <div className="pago-acciones">
+      <a href={checkout.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago (nueva pestaña)</a>
+      <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>Consultar estado</button>
+      <button type="button" className="refresh-list" disabled={ocupado}
+        onClick={() => { recordarCheckout(null); setEstado(null); setError('') }}>Nueva prueba</button>
+    </div>}
+    {estado && <p role="status">Pago de prueba {estado.toLowerCase()}.</p>}
+    <details>
+      <summary>Recuperar pago de prueba anterior</summary>
+      <p className="muted">Abre la cuota que pagaste e ingresa el número de operación que aparece en Mercado Pago.</p>
+      <div className="pago-acciones">
+        <label htmlFor="mercado-pago-operacion">Número de operación</label>
+        <input id="mercado-pago-operacion" value={operacion} onChange={e => setOperacion(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void recuperar() } }}
+          inputMode="numeric" maxLength={20} disabled={ocupado} />
+        <button type="button" className="refresh-list" disabled={ocupado || !/^\d{1,20}$/.test(operacion.trim())}
+          onClick={() => void recuperar()}>Registrar en esta cuota</button>
+      </div>
+    </details>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </form>
+}
+
+type ModoMercadoPago = 'prueba' | 'produccion' | 'preferences' | null
+type OrdenMercadoPago = {
+  estado: 'PENDIENTE' | 'APLICADO' | 'RECHAZADO' | 'REVISION'
+  monto: string
+  medio: 'TARJETA' | 'YAPE'
+  url: string | null
+  motivo?: string | null
+  pagoId?: string
+}
+
+function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inicial, peticion, mostrarComprobante }: {
+  prestamoId: string; cuotaId: string; numeroCuota: number; saldo: number; modo: 'prueba' | 'produccion';
+  inicial: OrdenMercadoPago | null;
+  peticion: <T>(url: string, opciones?: RequestInit) => Promise<T>;
+  mostrarComprobante: (pagoId: string) => Promise<void>;
+}) {
+  const [monto, setMonto] = useState('')
+  const [medio, setMedio] = useState<'TARJETA' | 'YAPE'>('TARJETA')
+  const [orden, setOrden] = useState(inicial)
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState('')
+  const alta = `/api/prestamos/${prestamoId}/mercado-pago/ordenes`
+  const consulta = `/api/prestamos/${prestamoId}/cuotas/${cuotaId}/mercado-pago`
+  const motivos: Record<string, string> = {
+    high_risk: 'Mercado Pago rechazó el intento por seguridad. Revisa el motivo en su panel antes de intentar otro cobro.',
+    max_attempts_exceeded: 'Mercado Pago detuvo los reintentos. Consulta el detalle en su panel antes de volver a intentar.',
+    rejected_by_issuer: 'El emisor rechazó el pago. Consulta el motivo antes de iniciar otro intento.',
+    amount_limit_exceeded: 'El importe quedó fuera del límite del medio elegido.',
+    saldo_no_disponible: 'La cuota cambió después de iniciar el cobro. Revisa el saldo y el pago en Mercado Pago.',
+  }
+
+  async function enviar(e: FormEvent) {
+    e.preventDefault()
+    if (ocupado) return
+    setOcupado(true); setError('')
+    try {
+      setOrden(await peticion<OrdenMercadoPago>(alta, {
+        method: 'POST', body: JSON.stringify({ cuotaId, monto: orden?.monto ?? monto, medio: orden?.medio ?? medio }),
+      }))
+    } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo abrir Mercado Pago.') }
+    finally { setOcupado(false) }
+  }
+
+  async function consultar() {
+    if (ocupado) return
+    setOcupado(true); setError('')
+    try {
+      const actual = await peticion<OrdenMercadoPago | null>(consulta)
+      setOrden(actual)
+      if (actual?.pagoId) await mostrarComprobante(actual.pagoId)
+    } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo consultar Mercado Pago.') }
+    finally { setOcupado(false) }
+  }
+
+  return <form className="client-card pago-form no-print" aria-labelledby="mercado-orden-titulo" onSubmit={enviar}>
+    <h2 id="mercado-orden-titulo">Mercado Pago · cuota {numeroCuota}</h2>
+    {modo === 'prueba' && <p className="muted">Pago de prueba en el entorno académico.</p>}
+    {!orden && <>
+      <label htmlFor="mercado-orden-importe">Importe (S/)</label>
+      <input id="mercado-orden-importe" type="number" min="0.01" max={saldo} step="0.01"
+        value={monto} onChange={e => setMonto(e.target.value)} required disabled={ocupado} />
+      <label htmlFor="mercado-orden-medio">Medio de pago</label>
+      <select id="mercado-orden-medio" value={medio} disabled={ocupado} onChange={e => setMedio(e.target.value as typeof medio)}>
+        <option value="TARJETA">Tarjeta</option><option value="YAPE">Yape</option>
+      </select>
+    </>}
+    {orden && <p role="status">
+      {moneda(orden.monto)} · {orden.medio === 'YAPE' ? 'Yape' : 'Tarjeta'} · {{
+        PENDIENTE: 'Pago pendiente', APLICADO: 'Abono registrado', RECHAZADO: 'Pago rechazado o vencido', REVISION: 'Pago en revisión',
+      }[orden.estado]}
+    </p>}
+    {orden?.motivo && motivos[orden.motivo] && <p>{motivos[orden.motivo]}</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="pago-acciones">
+      {(!orden || (orden.estado === 'PENDIENTE' && !orden.url)) &&
+        <button type="submit" className="refresh-list" disabled={ocupado}>{orden ? 'Recuperar enlace de la orden' : 'Generar enlace de pago'}</button>}
+      {orden?.url && <a href={orden.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago</a>}
+      <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>
+        {orden?.estado === 'APLICADO' ? 'Ver comprobante' : 'Consultar estado'}
+      </button>
+      {orden?.estado === 'RECHAZADO' && !['high_risk','max_attempts_exceeded','rejected_by_issuer'].includes(orden.motivo ?? '') &&
+        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro importe</button>}
+      {orden?.estado === 'APLICADO' && saldo > 0 &&
+        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro abono</button>}
+    </div>
+  </form>
+}
+
 
 export default function PrestamosPanel({ token, trabajador, clienteInicial = null }: { token: string; trabajador: Trabajador; clienteInicial?: Cliente | null }) {
   const [textoCliente, setTextoCliente] = useState(clienteInicial ? `${clienteInicial.apellidos}, ${clienteInicial.nombres} · ${rotuloDocumento(clienteInicial.documentoOperacion ?? elegirDocumento(clienteInicial, clienteInicial.numeroDocumento))}` : '')
@@ -72,6 +268,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [preview, setPreview] = useState<Preview | null>(null)
   const [detalle, setDetalle] = useState<Detalle | null>(null)
   const [modalAbierto, setModalAbierto] = useState(false)
+  const [contratoAbierto, setContratoAbierto] = useState(false)
   const [error, setError] = useState('')
   const [errorLista, setErrorLista] = useState('')
   const [mensaje, setMensaje] = useState('')
@@ -89,6 +286,18 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [medioPago,setMedioPago] = useState<'EFECTIVO'|'YAPE'|'TRANSFERENCIA'>('EFECTIVO')
   const [referencia,setReferencia] = useState('')
   const [errorPago,setErrorPago] = useState('')
+  const [montoCheckout, setMontoCheckout] = useState('')
+  const [errorCheckout, setErrorCheckout] = useState('')
+  const [checkout, setCheckout] = useState<CobroProntoPaga | null>(null)
+  const [ambienteCheckout, setAmbienteCheckout] = useState<'sandbox' | 'produccion' | null>(null)
+  const [modoMercadoPago, setModoMercadoPago] = useState<ModoMercadoPago>(null)
+  const [ordenMercadoPago, setOrdenMercadoPago] = useState<OrdenMercadoPago | null>(null)
+  const [medioCheckout, setMedioCheckout] = useState<'TARJETA' | 'YAPE'>('TARJETA')
+  const [correoCheckout, setCorreoCheckout] = useState('')
+  const [celularCheckout, setCelularCheckout] = useState('')
+  const saldoCheckout = ((cuotaPago?.saldoCuotaCentimos ?? 0) + (detalle?.moraCentimos ?? 0)) / 100
+  const limiteCheckout = ambienteCheckout === 'sandbox' ? 5 : medioCheckout === 'YAPE' ? 2000 : saldoCheckout
+  const maximoCheckout = Math.min(limiteCheckout, saldoCheckout)
   const [recibo,setRecibo] = useState<Pago|null>(null)
   const clavePago = useRef('')
   const [pagina, setPagina] = useState(1)
@@ -208,15 +417,18 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     window.scrollTo(0, 0)
     cerrarRef.current?.focus({ preventScroll: true })
     function cerrarConEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') setModalAbierto(false)
+      if (e.key !== 'Escape') return
+      if (contratoAbierto) setContratoAbierto(false)
+      else setModalAbierto(false)
     }
     window.addEventListener('keydown', cerrarConEscape)
     return () => window.removeEventListener('keydown', cerrarConEscape)
-  }, [modalAbierto])
+  }, [modalAbierto, contratoAbierto])
 
   function mostrarCronograma(prestamo: Detalle) {
     scrollAnteriorRef.current = window.scrollY
     setDetalle(prestamo)
+    setContratoAbierto(false)
     setCuotaPago(null); setRecibo(null); setErrorPago('')
     setModalAbierto(true)
   }
@@ -303,10 +515,79 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     setRecargar(n => n + 1)
   }
 
-  function abrirPago(c: Fila) {
+  async function abrirPago(c: Fila) {
+    if (!detalle || !c.id) return
     const saldo = c.saldoCuotaCentimos || detalle?.moraCentimos || 0
     setCuotaPago(c); setMontoPago((saldo / 100).toFixed(2)); setMedioPago('EFECTIVO')
     setReferencia(''); setErrorPago(''); clavePago.current = crypto.randomUUID()
+    setMontoCheckout((c.saldoCuotaCentimos ?? 0) + (detalle?.moraCentimos ?? 0) >= 100 ? '1.00' : '')
+    setErrorCheckout(''); setCheckout(null)
+    setMedioCheckout('TARJETA'); setCorreoCheckout(''); setCelularCheckout('')
+    setAmbienteCheckout(null)
+    setModoMercadoPago(null)
+    setOrdenMercadoPago(null)
+    setOcupado(true)
+    try {
+      const { modo } = await peticion<{ modo: ModoMercadoPago }>('/api/prestamos/mercado-pago/configuracion')
+      if (modo === 'prueba' || modo === 'produccion') {
+        setOrdenMercadoPago(await peticion<OrdenMercadoPago | null>(`/api/prestamos/${detalle.id}/cuotas/${c.id}/mercado-pago`))
+      }
+      setModoMercadoPago(modo)
+      if (modo) return
+      const { ambiente } = await peticion<{ ambiente: typeof ambienteCheckout }>('/api/prestamos/prontopaga/configuracion')
+      setAmbienteCheckout(ambiente)
+      if (ambiente) await consultarCheckout(detalle.id, c.id)
+    } catch (e) {
+      setErrorCheckout(e instanceof Error ? e.message : 'No se pudo consultar ProntoPaga.')
+    } finally { setOcupado(false) }
+  }
+
+  async function prepararCheckout(e: FormEvent) {
+    e.preventDefault()
+    if (!detalle || !cuotaPago?.id || ocupado) return
+    setOcupado(true); setErrorCheckout('')
+    try {
+      const datos = await peticion<CobroProntoPaga>(`/api/prestamos/${detalle.id}/prontopaga`, {
+        method: 'POST', body: JSON.stringify({ cuotaId: cuotaPago.id, monto: montoCheckout, medio: medioCheckout,
+          correo: correoCheckout.trim(), celular: celularCheckout.trim() }),
+      })
+      setCheckout(datos)
+    } catch (e) {
+      setErrorCheckout(e instanceof Error ? e.message : 'No se pudo abrir ProntoPaga.')
+      await consultarCheckout(detalle.id, cuotaPago.id).catch(() => undefined)
+    } finally { setOcupado(false) }
+  }
+
+  async function consultarCheckout(prestamoId: string, cuotaId: string, abrirRecibo = false) {
+    const { cobro } = await peticion<{ cobro: CobroProntoPaga | null }>(
+      `/api/prestamos/${prestamoId}/cuotas/${cuotaId}/prontopaga`,
+    )
+    setCheckout(cobro)
+    if (!cobro?.pagoId) return
+    const { prestamo } = await peticion<{ prestamo: Detalle }>(`/api/prestamos/${prestamoId}`)
+    setDetalle(prestamo)
+    setCuotaPago(prestamo.cuotas.find(c => c.id === cuotaId) ?? null)
+    setRecargar(n => n + 1)
+    if (abrirRecibo) setRecibo(prestamo.pagos.find(p => p.id === cobro.pagoId) ?? null)
+  }
+
+  async function verificarCheckout() {
+    if (!detalle || !cuotaPago?.id || ocupado) return
+    setOcupado(true); setErrorCheckout('')
+    try {
+      await consultarCheckout(detalle.id, cuotaPago.id, true)
+    } catch (e) {
+      setErrorCheckout(e instanceof Error ? e.message : 'No se pudo consultar ProntoPaga.')
+    } finally { setOcupado(false) }
+  }
+
+  async function mostrarComprobanteMercadoPago(pagoId: string) {
+    if (!detalle) return
+    const { prestamo } = await peticion<{ prestamo: Detalle }>(`/api/prestamos/${detalle.id}`)
+    setDetalle(prestamo)
+    setCuotaPago(null)
+    setRecibo(prestamo.pagos.find(pago => pago.id === pagoId) ?? null)
+    setRecargar(n => n + 1)
   }
   async function registrarPago(e: FormEvent) {
     e.preventDefault()
@@ -333,6 +614,59 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
 
   const inicio = total ? (pagina - 1) * 10 + 1 : 0
   const fin = Math.min(pagina * 10, total)
+
+  if (modalAbierto && detalle && contratoAbierto) {
+    const persona = `${detalle.cliente.nombres} ${detalle.cliente.apellidos}`
+    const documento = rotuloDocumento({
+      tipoDocumento: detalle.tipoDocumentoOperacion ?? detalle.cliente.tipoDocumento,
+      numeroDocumento: detalle.numeroDocumentoOperacion ?? detalle.cliente.numeroDocumento,
+    })
+    return <div className="clientes-view prestamos-view prestamos-detail-view">
+      <article className="schedule-page contrato-page" aria-labelledby="contrato-title">
+        <div className="schedule-page-toolbar no-print">
+          <button type="button" className="schedule-back" ref={cerrarRef} onClick={() => setContratoAbierto(false)}>← Volver al cronograma</button>
+          <button type="button" className="schedule-print" onClick={() => window.print()}>Imprimir contrato / guardar PDF</button>
+        </div>
+        <header className="schedule-page-heading">
+          <div>
+            <span className="eyebrow">MODELO PARA LA EXPOSICIÓN</span>
+            <h1 id="contrato-title">Contrato de préstamo</h1>
+            <p>N.º {detalle.id}</p>
+          </div>
+        </header>
+        <dl className="recibo-datos">
+          <dt>Prestamista</dt><dd>Nombre o razón social y documento ____________________</dd>
+          <dt>Prestatario</dt><dd>{detalle.empresa?.razonSocial ?? persona} · {documento}</dd>
+          {detalle.empresa && <><dt>Representante</dt><dd>{persona} · {rotuloDocumento({ tipoDocumento: detalle.cliente.tipoDocumento, numeroDocumento: detalle.cliente.numeroDocumento })}</dd></>}
+          <dt>Sucursal de origen</dt><dd>{detalle.agencia.nombre}</dd>
+          <dt>Fecha del préstamo</dt><dd>{detalle.fechaPrestamo.slice(0, 10)}</dd>
+          <dt>Capital en soles</dt><dd>{moneda(detalle.monto)}</dd>
+          <dt>Interés compensatorio</dt><dd>TEA fija del {Number(detalle.tea).toLocaleString('es-PE', { style: 'percent', maximumFractionDigits: 4 })}</dd>
+          <dt>Intereses programados</dt><dd>{moneda(detalle.interesTotal)}</dd>
+          <dt>Plazo</dt><dd>{detalle.plazoMeses} cuotas con vencimientos cada {detalle.diasPeriodo} días</dd>
+          <dt>Total programado</dt><dd>{moneda(detalle.montoTotal)}</dd>
+        </dl>
+        <p>En esta demostración, el prestamista entrega el capital indicado y el prestatario se compromete a devolverlo conforme al cronograma adjunto.</p>
+        <p>La mora académica es del 1 % diario sobre el capital pendiente desde el día siguiente al vencimiento. Si se amortiza capital durante el atraso, se conserva la mora acumulada y se suspende el devengo hasta el siguiente vencimiento. Si no quedan vencimientos programados, se aplica el siguiente ciclo de 30 días.</p>
+        <div className="contrato-firmas">
+          <p>Firma del prestamista</p>
+          <p>{detalle.empresa ? 'Firma del representante' : 'Firma del prestatario'}</p>
+        </div>
+        <section aria-labelledby="contrato-cuotas">
+          <h2 id="contrato-cuotas">Anexo de cuotas pactadas</h2>
+          <div className="schedule-scroll schedule-page-table" role="region" aria-label="Cuotas pactadas" tabIndex={0}>
+            <table className="schedule-table">
+              <thead><tr><th>N.º</th><th>Vencimiento</th><th>Capital</th><th>Interés</th><th>Cuota</th></tr></thead>
+              <tbody>{detalle.cuotas.map(cuota => <tr key={cuota.numeroCuota}>
+                <td>{cuota.numeroCuota}</td><td>{cuota.fechaVencimiento.slice(0, 10)}</td>
+                <td>{moneda(cuota.capital)}</td><td>{moneda(cuota.interes)}</td><td>{moneda(cuota.montoCuota)}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </section>
+      </article>
+    </div>
+  }
 
   // Detalle del cronograma como pantalla completa. No bloqueamos body ni
   // creamos una segunda barra de desplazamiento para decenas de cuotas.
@@ -369,9 +703,10 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           <button type="button" className="schedule-back" ref={cerrarRef} onClick={volverAPrestamos}>
             <span aria-hidden="true">←</span> Volver a préstamos
           </button>
-          <button type="button" className="schedule-print" onClick={() => window.print()}>
-            Imprimir cronograma
-          </button>
+          <div className="pago-acciones">
+            <button type="button" className="schedule-back" onClick={() => window.print()}>Imprimir cronograma</button>
+            <button type="button" className="schedule-print" onClick={() => setContratoAbierto(true)}>Ver contrato</button>
+          </div>
         </div>
         <header className="schedule-page-heading">
           <div>
@@ -421,7 +756,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
             </table>
           </div>
         </section>
-        <p className="schedule-note schedule-page-note">Sistema francés · Mora académica 1% diario sobre capital pendiente, suspendida tras amortizar hasta el siguiente vencimiento.</p>
+        <p className="schedule-note schedule-page-note">Sistema francés. La mora académica del 1 % diario sobre el capital pendiente se suspende tras amortizar hasta el siguiente vencimiento.</p>
         {cuotaPago && <form className="client-card pago-form no-print" onSubmit={registrarPago}>
           <h2>Registrar pago · cuota {cuotaPago.numeroCuota}</h2>
           <p>Saldo de cuota: {moneda(String((cuotaPago.saldoCuotaCentimos??0)/100))} · Mora pendiente del préstamo: {moneda(String(detalle.moraCentimos/100))}</p>
@@ -432,8 +767,55 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           {medioPago!=='EFECTIVO'&&<><label htmlFor="pago-ref">Número de operación</label><input id="pago-ref" value={referencia} maxLength={100} onChange={e=>{setReferencia(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/></>}
           <p className="muted">Se aplica primero al capital de la cuota, luego al interés y finalmente a la mora. Sucursal receptora: {trabajador.agencia.nombre}.</p>
           {errorPago&&<p className="form-error" role="alert">{errorPago}</p>}
-          <div className="pago-acciones"><button className="submit" disabled={ocupado} type="submit">{ocupado?'Registrando…':'Confirmar pago'}</button><button className="refresh-list" disabled={ocupado} type="button" onClick={()=>setCuotaPago(null)}>Cancelar</button></div>
+          <div className="pago-acciones"><button className="submit" disabled={ocupado} type="submit">Confirmar pago</button><button className="refresh-list" disabled={ocupado} type="button" onClick={()=>setCuotaPago(null)}>Cancelar</button></div>
         </form>}
+        {cuotaPago?.id && (modoMercadoPago === 'prueba' || modoMercadoPago === 'produccion') &&
+          <MercadoPagoOrders key={cuotaPago.id} prestamoId={detalle.id} cuotaId={cuotaPago.id}
+            numeroCuota={cuotaPago.numeroCuota} saldo={saldoCheckout} modo={modoMercadoPago} inicial={ordenMercadoPago} peticion={peticion}
+            mostrarComprobante={mostrarComprobanteMercadoPago} />}
+        {cuotaPago?.id && (modoMercadoPago === 'preferences' || (DEMO_EXPOSICION_LOCAL && !modoMercadoPago && !ambienteCheckout)) &&
+          <MercadoPagoPrueba key={cuotaPago.id} prestamoId={detalle.id} cuotaId={cuotaPago.id}
+            numeroCuota={cuotaPago.numeroCuota} saldo={saldoCheckout} peticion={peticion}
+            mostrarComprobante={mostrarComprobanteMercadoPago} />}
+        {cuotaPago && ambienteCheckout && <form className="client-card pago-form no-print" aria-labelledby="prontopaga-title" onSubmit={prepararCheckout}>
+          <h2 id="prontopaga-title">ProntoPaga · cuota {cuotaPago.numeroCuota}</h2>
+          {ambienteCheckout === 'sandbox' && <p className="muted">Modo de prueba. Usa datos ficticios. El abono se registrará en la cartera de exposición.</p>}
+          {ambienteCheckout && !checkout && maximoCheckout < 1 && <p>El saldo disponible es menor al mínimo de S/ 1 de ProntoPaga.</p>}
+          {ambienteCheckout && !checkout && maximoCheckout >= 1 && <>
+            <label htmlFor="checkout-monto">Importe (S/)</label>
+            <input id="checkout-monto" type="number" min="1" max={maximoCheckout} step="0.01"
+              value={montoCheckout} onChange={e => setMontoCheckout(e.target.value)} disabled={ocupado} required />
+            <label htmlFor="checkout-medio">Medio de pago</label>
+            <select id="checkout-medio" value={medioCheckout} onChange={e => setMedioCheckout(e.target.value as typeof medioCheckout)} disabled={ocupado}>
+              <option value="TARJETA">Tarjeta de crédito o débito</option><option value="YAPE">Yape</option>
+            </select>
+            <label htmlFor="checkout-correo">Correo del cliente</label>
+            <input id="checkout-correo" type="email" value={correoCheckout} onChange={e => setCorreoCheckout(e.target.value)} disabled={ocupado} required />
+            <label htmlFor="checkout-celular">Celular del cliente</label>
+            <input id="checkout-celular" inputMode="tel" pattern="9[0-9]{8}" value={celularCheckout} onChange={e => setCelularCheckout(e.target.value)} disabled={ocupado} required />
+            <div className="pago-acciones"><button type="submit" className="refresh-list" disabled={ocupado}>{medioCheckout === 'YAPE' ? 'Solicitar pago por Yape' : 'Generar enlace de pago'}</button></div>
+          </>}
+          {errorCheckout && <p className="form-error" role="alert">{errorCheckout}</p>}
+          {checkout && <>
+            <p role="status">{{
+              PENDIENTE: 'Pendiente de confirmación de ProntoPaga.',
+              APLICADO: 'Pago aplicado a la cuota.',
+              RECHAZADO: 'El pago fue rechazado, cancelado o venció.',
+              REVISION: 'ProntoPaga confirmó el cobro. Revisa el saldo y la operación en el portal antes de volver a cobrar.',
+            }[checkout.estado]}</p>
+            {checkout.estado === 'PENDIENTE' && checkout.medio === 'YAPE' && checkout.referencia && !checkout.url &&
+              <p>El cliente debe abrir Yape y aprobar la solicitud en «Aprobar compras».</p>}
+            {checkout.estado === 'REVISION' && <p>Referencia de ProntoPaga {checkout.referencia}</p>}
+            <div className="pago-acciones">
+              {checkout.url && <a href={checkout.url} target="_blank" rel="noopener noreferrer">Abrir ProntoPaga (nueva pestaña)</a>}
+              {checkout.estado === 'PENDIENTE' && <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void verificarCheckout()}>Consultar estado</button>}
+              {checkout.pagoId && <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void verificarCheckout()}>Ver comprobante</button>}
+              {maximoCheckout >= 1 && (checkout.estado === 'RECHAZADO' || checkout.estado === 'APLICADO') &&
+                <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setCheckout(null); setErrorCheckout('') }}>Nuevo cobro</button>}
+            </div>
+          </>}
+        </form>}
+        {cuotaPago && !modoMercadoPago && !ambienteCheckout && errorCheckout && <p className="form-error" role="alert">{errorCheckout}</p>}
         <section className="client-card no-print"><h2>Historial de pagos</h2>
           {detalle.pagos.length===0?<p className="muted">No hay comprobantes registrados.</p>:detalle.pagos.map(p=><div key={p.id} className="client-row"><div><strong>{moneda(p.monto)} · {p.medio}</strong><small>{p.fechaPago.slice(0,10)} · Cuota {p.cuota.numeroCuota} · {p.agencia.nombre}</small></div><button className="refresh-list" onClick={()=>setRecibo(p)}>Ver comprobante</button></div>)}
         </section>
