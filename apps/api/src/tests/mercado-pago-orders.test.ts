@@ -26,6 +26,14 @@ test('las credenciales de prueba y producción quedan separadas por la base acad
   assert.equal(configMercadoPagoOrders({ ...entorno, MERCADO_PAGO_MODO: 'produccion' }), null);
 });
 
+test('el retorno de Mercado Pago usa HTTPS y el mismo origen que la aplicación', () => {
+  const retorno = (url: string) => configMercadoPagoOrders({ ...entorno, MERCADO_PAGO_RETURN_URL: url })?.retorno;
+  assert.equal(config.retorno, 'https://demo.example.com/');
+  assert.equal(retorno('https://demo.example.com/?origen=mercadopago'), 'https://demo.example.com/?origen=mercadopago');
+  assert.equal(retorno('http://demo.example.com/'), undefined);
+  assert.equal(retorno('https://otra.example.com/'), undefined);
+});
+
 test('no prepara un cobro por debajo del mínimo ni habilita reintentos de checkout', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json([
     { id: 'visa', payment_type_id: 'credit_card', status: 'active', min_allowed_amount: 3 },

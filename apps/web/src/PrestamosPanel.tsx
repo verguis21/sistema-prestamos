@@ -1,4 +1,5 @@
 import { API_BASE, DEMO_EXPOSICION_LOCAL } from './api'
+import { datosPrestamista, nombreComercial } from './marca'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 type Trabajador = { agencia: { nombre: string } }
@@ -130,7 +131,7 @@ function MercadoPagoPrueba({ prestamoId, cuotaId, numeroCuota, saldo, peticion, 
 
   return <form className="client-card pago-form no-print" aria-labelledby="mercado-pago-prueba-title" onSubmit={generar}>
     <h2 id="mercado-pago-prueba-title">Mercado Pago · prueba de la cuota {numeroCuota}</h2>
-    <p className="muted">Paga con el comprador de prueba y vuelve a consultar el estado para registrar el abono.</p>
+    <p className="muted">Paga con el comprador de prueba y vuelve a consultar el estado para registrar el pago.</p>
     {maximo < 1 && !checkout && <p>El saldo disponible es menor a S/ 1.</p>}
     {maximo >= 1 && !checkout && <>
       <label htmlFor="mercado-pago-importe">Importe de prueba (S/)</label>
@@ -231,7 +232,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
     </>}
     {orden && <p role="status">
       {moneda(orden.monto)} · {orden.medio === 'YAPE' ? 'Yape' : 'Tarjeta'} · {{
-        PENDIENTE: 'Pago pendiente', APLICADO: 'Abono registrado', RECHAZADO: 'Pago rechazado o vencido', REVISION: 'Pago en revisión',
+        PENDIENTE: 'Pago pendiente', APLICADO: 'Pago registrado', RECHAZADO: 'Pago rechazado o vencido', REVISION: 'Pago en revisión',
       }[orden.estado]}
     </p>}
     {orden?.motivo && motivos[orden.motivo] && <p>{motivos[orden.motivo]}</p>}
@@ -246,7 +247,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       {orden?.estado === 'RECHAZADO' && !['high_risk','max_attempts_exceeded','rejected_by_issuer'].includes(orden.motivo ?? '') &&
         <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro importe</button>}
       {orden?.estado === 'APLICADO' && saldo > 0 &&
-        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro abono</button>}
+        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro pago</button>}
     </div>
   </form>
 }
@@ -621,6 +622,11 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
       tipoDocumento: detalle.tipoDocumentoOperacion ?? detalle.cliente.tipoDocumento,
       numeroDocumento: detalle.numeroDocumentoOperacion ?? detalle.cliente.numeroDocumento,
     })
+    const documentoPersonal = rotuloDocumento({ tipoDocumento: detalle.cliente.tipoDocumento, numeroDocumento: detalle.cliente.numeroDocumento })
+    const prestatario = detalle.empresa?.razonSocial ?? persona
+    const documentoPrestatario = detalle.empresa ? `RUC ${detalle.empresa.ruc}` : documento
+    const fechaContrato = detalle.fechaPrestamo.slice(0, 10)
+    const tea = Number(detalle.tea).toLocaleString('es-PE', { style: 'percent', maximumFractionDigits: 4 })
     return <div className="clientes-view prestamos-view prestamos-detail-view">
       <article className="schedule-page contrato-page" aria-labelledby="contrato-title">
         <div className="schedule-page-toolbar no-print">
@@ -629,28 +635,46 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
         </div>
         <header className="schedule-page-heading">
           <div>
-            <span className="eyebrow">MODELO PARA LA EXPOSICIÓN</span>
-            <h1 id="contrato-title">Contrato de préstamo</h1>
+            <span className="eyebrow">{nombreComercial} · Modelo académico</span>
+            <h1 id="contrato-title">Contrato de mutuo dinerario</h1>
             <p>N.º {detalle.id}</p>
           </div>
         </header>
-        <dl className="recibo-datos">
-          <dt>Prestamista</dt><dd>Nombre o razón social y documento ____________________</dd>
-          <dt>Prestatario</dt><dd>{detalle.empresa?.razonSocial ?? persona} · {documento}</dd>
-          {detalle.empresa && <><dt>Representante</dt><dd>{persona} · {rotuloDocumento({ tipoDocumento: detalle.cliente.tipoDocumento, numeroDocumento: detalle.cliente.numeroDocumento })}</dd></>}
+        <section aria-labelledby="contrato-partes">
+          <h2 id="contrato-partes">Primera. Identificación de las partes</h2>
+          <dl className="recibo-datos">
+            <dt>Prestamista</dt><dd>{datosPrestamista.razonSocial || nombreComercial}</dd>
+            <dt>RUC del prestamista</dt><dd>{datosPrestamista.ruc || '____________________'}</dd>
+            <dt>Domicilio del prestamista</dt><dd>{datosPrestamista.domicilio || '____________________'}</dd>
+            <dt>Prestatario</dt><dd>{prestatario} · {documentoPrestatario}</dd>
+            <dt>{detalle.empresa ? 'Solicitante y representante registrado' : 'Solicitante'}</dt><dd>{persona} · {documentoPersonal}</dd>
+            <dt>Domicilio del prestatario</dt><dd>____________________</dd>
+          </dl>
+        </section>
+        <section aria-labelledby="contrato-condiciones">
+          <h2 id="contrato-condiciones">Segunda. Capital y condiciones del préstamo</h2>
+          <p>El prestamista se obliga a entregar a {prestatario} el capital indicado en este documento. El prestatario se obliga a devolverlo en soles y a pagar los intereses pactados conforme al cronograma adjunto.</p>
+          <dl className="recibo-datos">
           <dt>Sucursal de origen</dt><dd>{detalle.agencia.nombre}</dd>
-          <dt>Fecha del préstamo</dt><dd>{detalle.fechaPrestamo.slice(0, 10)}</dd>
+          <dt>Fecha del préstamo</dt><dd>{fechaContrato}</dd>
           <dt>Capital en soles</dt><dd>{moneda(detalle.monto)}</dd>
-          <dt>Interés compensatorio</dt><dd>TEA fija del {Number(detalle.tea).toLocaleString('es-PE', { style: 'percent', maximumFractionDigits: 4 })}</dd>
+          <dt>Interés compensatorio</dt><dd>TEA fija del {tea}</dd>
           <dt>Intereses programados</dt><dd>{moneda(detalle.interesTotal)}</dd>
           <dt>Plazo</dt><dd>{detalle.plazoMeses} cuotas con vencimientos cada {detalle.diasPeriodo} días</dd>
           <dt>Total programado</dt><dd>{moneda(detalle.montoTotal)}</dd>
-        </dl>
-        <p>En esta demostración, el prestamista entrega el capital indicado y el prestatario se compromete a devolverlo conforme al cronograma adjunto.</p>
-        <p>La mora académica es del 1 % diario sobre el capital pendiente desde el día siguiente al vencimiento. Si se amortiza capital durante el atraso, se conserva la mora acumulada y se suspende el devengo hasta el siguiente vencimiento. Si no quedan vencimientos programados, se aplica el siguiente ciclo de 30 días.</p>
+          </dl>
+        </section>
+        <section>
+          <h2>Tercera. Pago de las cuotas</h2>
+          <p>Las partes adjuntan el cronograma como anexo. Cada pago queda identificado con su cuota, fecha, importe y medio de pago. Un pago parcial se aplica al capital, luego al interés y finalmente a la mora según las reglas del sistema.</p>
+          <h2>Cuarta. Mora para la demostración</h2>
+          <p>La mora académica es del 1 % diario sobre el capital pendiente desde el día siguiente al vencimiento. Si se amortiza capital durante el atraso, se conserva la mora acumulada y se suspende el devengo hasta el siguiente vencimiento. Si no quedan vencimientos programados, se aplica el siguiente ciclo de 30 días.</p>
+          <h2>Quinta. Conformidad y firmas</h2>
+          <p>Las partes dejan constancia de las condiciones descritas y del cronograma adjunto. Lugar de firma ____________________. Fecha {fechaContrato}.</p>
+        </section>
         <div className="contrato-firmas">
-          <p>Firma del prestamista</p>
-          <p>{detalle.empresa ? 'Firma del representante' : 'Firma del prestatario'}</p>
+          <p>Firma del prestamista<br />{datosPrestamista.razonSocial || nombreComercial}</p>
+          <p>{detalle.empresa ? 'Firma del representante' : 'Firma del prestatario'}<br />{persona}</p>
         </div>
         <section aria-labelledby="contrato-cuotas">
           <h2 id="contrato-cuotas">Anexo de cuotas pactadas</h2>
@@ -779,7 +803,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
             mostrarComprobante={mostrarComprobanteMercadoPago} />}
         {cuotaPago && ambienteCheckout && <form className="client-card pago-form no-print" aria-labelledby="prontopaga-title" onSubmit={prepararCheckout}>
           <h2 id="prontopaga-title">ProntoPaga · cuota {cuotaPago.numeroCuota}</h2>
-          {ambienteCheckout === 'sandbox' && <p className="muted">Modo de prueba. Usa datos ficticios. El abono se registrará en la cartera de exposición.</p>}
+          {ambienteCheckout === 'sandbox' && <p className="muted">Modo de prueba. Usa datos ficticios. El pago se registrará en la cartera de exposición.</p>}
           {ambienteCheckout && !checkout && maximoCheckout < 1 && <p>El saldo disponible es menor al mínimo de S/ 1 de ProntoPaga.</p>}
           {ambienteCheckout && !checkout && maximoCheckout >= 1 && <>
             <label htmlFor="checkout-monto">Importe (S/)</label>

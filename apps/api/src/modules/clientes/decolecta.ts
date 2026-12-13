@@ -1,5 +1,6 @@
 import type { TipoDocumentoCliente } from "./documentos.js";
 import { validarRuc20 } from "./documentos.js";
+import { consultasRecientes } from "./consultas-recientes.js";
 
 export class ConsultaIdentidadError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -20,6 +21,7 @@ export type DatosConsulta = {
 
 type Registro = Record<string, unknown>;
 const API_BASE = "https://api.decolecta.com";
+const consultaReciente = consultasRecientes<Registro>();
 
 function isObject(data: unknown): data is Registro {
   return typeof data === "object" && data !== null && !Array.isArray(data);
@@ -33,7 +35,11 @@ function campo(obj: Registro, ...claves: string[]): string {
   return "";
 }
 
-async function consultar(path: "/v1/reniec/dni" | "/v1/sunat/ruc", numero: string): Promise<Registro> {
+function consultar(path: "/v1/reniec/dni" | "/v1/sunat/ruc", numero: string): Promise<Registro> {
+  return consultaReciente(`${path}:${numero}`, () => solicitar(path, numero));
+}
+
+async function solicitar(path: "/v1/reniec/dni" | "/v1/sunat/ruc", numero: string): Promise<Registro> {
   const token = process.env.DECOLECTA_API_TOKEN?.trim();
   if (!token) {
     throw new ConsultaIdentidadError(503, "Falta configurar DECOLECTA_API_TOKEN en el servidor.");

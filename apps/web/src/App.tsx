@@ -1,5 +1,6 @@
 import { API_BASE, DEMO_EXPOSICION_LOCAL } from './api'
 import marcaCreditos from './assets/marca-creditos.svg'
+import { nombreComercial } from './marca'
 import { useEffect, useState, type FormEvent } from 'react'
 import './App.css'
 import PrestamosPanel from './PrestamosPanel'
@@ -120,7 +121,7 @@ function App() {
     return (
       <main className="dashboard-shell">
         <aside className="sidebar">
-          <div className="brand"><span className="brand-mark"><img src={marcaCreditos} alt="" aria-hidden="true" /></span><span>Gestión de<br />Créditos</span></div>
+          <div className="brand"><span className="brand-mark"><img src={marcaCreditos} alt="" aria-hidden="true" /></span><span>{nombreComercial}</span></div>
           <div className="sidebar-label">{esGerente ? 'PANEL DE GERENCIA' : 'ASESOR DE AGENCIA'}</div>
           <div className="sidebar-user"><span>{trabajador.nombres} {trabajador.apellidos}</span><small>{esGerente ? 'Gerencia general' : trabajador.agencia.nombre}</small></div>
           <nav className="side-nav" aria-label="Navegación principal">
@@ -182,9 +183,9 @@ function App() {
   return (
     <main className="login-shell">
       <section className="intro-panel">
-        <div className="brand"><span className="brand-mark"><img src={marcaCreditos} alt="" aria-hidden="true" /></span><span>Gestión de<br />Créditos</span></div>
+        <div className="brand"><span className="brand-mark"><img src={marcaCreditos} alt="" aria-hidden="true" /></span><span>{nombreComercial}</span></div>
         <div className="intro-content">
-          <span className="intro-kicker">GESTIÓN DE CRÉDITOS</span>
+          <span className="intro-kicker">{nombreComercial.toUpperCase()}</span>
           <h1>Cada crédito bajo control.</h1>
           <p>Una gestión clara y confiable para cada operación.</p>
         </div>

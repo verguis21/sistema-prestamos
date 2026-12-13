@@ -323,14 +323,14 @@ router.post('/:id/checkout-prueba/estado', async (req, res, next) => {
     return;
   }
   try {
-    const pago = await registrarAbono(intento.prestamoId, {
+    const pago = await registrarPagoCuota(intento.prestamoId, {
       cuotaId: intento.cuotaId, claveOperacion: intento.referencia, medio: resultado.medio,
       referencia: `Mercado Pago prueba ${resultado.operacion}`,
     }, intento.monto, res.locals.trabajador);
     res.json({ estado: 'APROBADO', pagoId: pago.id });
   } catch (error) {
     if (error instanceof ReglaNegocioError) {
-      res.status(409).json({ message: 'Mercado Pago aprobó la prueba, pero el abono no pudo aplicarse. Revisa el historial y el saldo antes de intentar otro pago.' });
+      res.status(409).json({ message: 'Mercado Pago aprobó la prueba, pero el pago no pudo aplicarse. Revisa el historial y el saldo antes de intentar otro pago.' });
       return;
     }
     next(error);
@@ -353,16 +353,16 @@ router.post('/:id/checkout-prueba/recuperar', async (req, res, next) => {
     return;
   }
   try {
-    const abono = await registrarAbono(id.data, {
+    const pagoRegistrado = await registrarPagoCuota(id.data, {
       cuotaId, claveOperacion: pago.referencia, medio: pago.medio, referencia: `Mercado Pago prueba ${operacion}`,
     }, pago.monto, res.locals.trabajador);
-    res.json({ pagoId: abono.id });
+    res.json({ pagoId: pagoRegistrado.id });
   } catch (error) { responderError(res, next, error); }
 });
 
 type ReceptorPago = { id: string; agencia: { id: string } };
 
-async function registrarAbono(id: string, d: {
+async function registrarPagoCuota(id: string, d: {
   cuotaId: string; claveOperacion: string; medio: MedioPago; referencia?: string;
 }, monto: number, trabajador: ReceptorPago) {
   const hoy=fechaPeru();
@@ -415,7 +415,7 @@ router.post('/:id/pagos', async (req,res,next)=>{
   if (!Number.isSafeInteger(monto) || monto<=0) { res.status(400).json({message:'El pago debe ser mayor a cero.'}); return; }
   if (d.medio!=='EFECTIVO' && !d.referencia) { res.status(400).json({message:'Ingresa la referencia de la operación.'}); return; }
   try {
-    const pago=await registrarAbono(id.data, d, monto, res.locals.trabajador);
+    const pago=await registrarPagoCuota(id.data, d, monto, res.locals.trabajador);
     res.status(201).json({pago, message:'Pago registrado correctamente.'});
   } catch (e) {
     // Otro préstamo puede reclamar la misma clave mientras este pago se procesa.
@@ -461,7 +461,7 @@ async function conciliarProntoPaga(config: ConfigProntoPaga, cobro: CobroProntoP
   }
   let pago;
   try {
-    pago = await registrarAbono(prestamoId, { cuotaId, claveOperacion: id, medio, referencia: `ProntoPaga ${verificado.uid}` },
+    pago = await registrarPagoCuota(prestamoId, { cuotaId, claveOperacion: id, medio, referencia: `ProntoPaga ${verificado.uid}` },
       monto, { id: trabajadorId, agencia: { id: agenciaId } });
   } catch (error) {
     if (!(error instanceof ReglaNegocioError)) throw error;
@@ -599,7 +599,7 @@ async function conciliarOrden(orden: OrdenMercadoPago, proveedor: Awaited<Return
   }
   if (orden.estado === 'APLICADO' || orden.estado === 'REVISION') return orden;
   try {
-    await registrarAbono(orden.prestamoId, {
+    await registrarPagoCuota(orden.prestamoId, {
       cuotaId: orden.cuotaId, claveOperacion: orden.id, medio,
       referencia: `Mercado Pago ${resultado.pagoId}`,
     }, centimos(orden.monto), { id: orden.trabajadorId, agencia: { id: orden.agenciaId } });
@@ -668,7 +668,7 @@ router.post('/:id/mercado-pago/ordenes', async (req, res, next) => {
       }
       const hoy = fechaPeru();
       if (hoy < iso(prestamo.fechaPrestamo) || (prestamo.moraCalculadaHasta && hoy < iso(prestamo.moraCalculadaHasta))) {
-        throw new ReglaNegocioError(400, 'La fecha de pago es anterior al préstamo o al último abono.');
+        throw new ReglaNegocioError(400, 'La fecha de pago es anterior al préstamo o al último pago.');
       }
       try { calcularPago(prestamo, cuotaId, monto, hoy); }
       catch (error) { throw new ReglaNegocioError(400, error instanceof Error ? error.message : 'Importe inválido para esta cuota.'); }

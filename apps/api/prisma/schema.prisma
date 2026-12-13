@@ -45,6 +45,7 @@ model Agencia {
   trabajadores      Trabajador[]
   pagos             Pago[]
   cobrosProntoPaga  CobroProntoPaga[]
+  ordenesMercadoPago OrdenMercadoPago[]
   prestamos         Prestamo[]
   clientesAtendidos ClienteAgencia[]
 }
@@ -63,6 +64,7 @@ model Trabajador {
   agencia    Agencia          @relation(fields: [agenciaId], references: [id])
   pagos      Pago[]
   cobrosProntoPaga CobroProntoPaga[]
+  ordenesMercadoPago OrdenMercadoPago[]
   prestamos  Prestamo[]
   atenciones ClienteAgencia[]
 
@@ -149,6 +151,7 @@ model Prestamo {
   moraSuspendidaHasta DateTime? @db.Date
   pagos Pago[]
   cobrosProntoPaga CobroProntoPaga[]
+  ordenesMercadoPago OrdenMercadoPago[]
 
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
@@ -180,6 +183,7 @@ model Cuota {
   interesPagado Decimal @default(0) @db.Decimal(12, 2)
   pagos Pago[]
   cobrosProntoPaga CobroProntoPaga[]
+  ordenesMercadoPago OrdenMercadoPago[]
 
   estado   EstadoCuota @default(PENDIENTE)
   creadaEn DateTime    @default(now())
@@ -252,6 +256,10 @@ model OrdenMercadoPago {
   motivo       String?
   solicitud    Json
   creadoEn     DateTime @default(now())
+  prestamo     Prestamo @relation(fields: [prestamoId], references: [id])
+  cuota        Cuota @relation(fields: [cuotaId], references: [id])
+  trabajador   Trabajador @relation(fields: [trabajadorId], references: [id])
+  agencia      Agencia @relation(fields: [agenciaId], references: [id])
 
   @@index([prestamoId, cuotaId, modo, creadoEn])
 }

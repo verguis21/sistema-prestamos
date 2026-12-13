@@ -19,9 +19,12 @@ export function configMercadoPagoOrders(env = process.env) {
   const secreto = env.MERCADO_PAGO_WEBHOOK_SECRET?.trim();
   const web = z.url().safeParse(env.WEB_ORIGIN);
   if (!token || !vendedor || !/^\d+$/.test(vendedor) || !aplicacion || !/^\d+$/.test(aplicacion) || !secreto || !web.success) return null;
-  const retorno = new URL(web.data);
-  if (retorno.protocol !== 'https:' || retorno.username || retorno.password) return null;
-  return { modo, token, vendedor, aplicacion, secreto, retorno: retorno.origin };
+  const origenWeb = new URL(web.data);
+  const retornoUrl = z.url().safeParse(env.MERCADO_PAGO_RETURN_URL?.trim() || origenWeb.origin);
+  if (!retornoUrl.success) return null;
+  const retorno = new URL(retornoUrl.data);
+  if (retorno.protocol !== 'https:' || retorno.origin !== origenWeb.origin || retorno.username || retorno.password) return null;
+  return { modo, token, vendedor, aplicacion, secreto, retorno: retorno.href };
 }
 type Config = NonNullable<ReturnType<typeof configMercadoPagoOrders>>;
 
@@ -65,7 +68,7 @@ export async function prepararOrdenMercadoPago(config: Config, id: string, monto
   const idsExcluidos = [...new Set(activos.filter(m => tiposPermitidos.has(m.payment_type_id) &&
     !idsPermitidos.has(m.id)).map(m => m.id))];
   const total = (monto / 100).toFixed(2);
-  const titulo = config.modo === 'prueba' ? 'Cuota de préstamo académica' : 'Abono de cuota de préstamo';
+  const titulo = config.modo === 'prueba' ? 'Cuota de préstamo académica' : 'Pago de cuota de préstamo';
   return { ok: true, cuerpo: {
     type: 'online', processing_mode: 'manual', capture_mode: 'automatic_async',
     external_reference: id, total_amount: total, expiration_time: 'PT30M',

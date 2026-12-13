@@ -5,6 +5,7 @@
  */
 import { ConsultaIdentidadError } from './decolecta.js';
 import { validarRuc20 } from './documentos.js';
+import { consultasRecientes } from './consultas-recientes.js';
 
 export type RepresentanteRuc = {
   dni: string | null;
@@ -13,6 +14,7 @@ export type RepresentanteRuc = {
   fechaDesde: string | null;
 };
 export type ProveedorRepresentantes = 'ELRUC' | 'CONSULTASPERU';
+const consultaReciente = consultasRecientes<RepresentanteRuc[]>();
 type Diccionario = Record<string, unknown>;
 const objeto = (valor: unknown): valor is Diccionario =>
   typeof valor === 'object' && valor !== null && !Array.isArray(valor);
@@ -72,6 +74,10 @@ export async function consultarRepresentantesRuc(ruc: string): Promise<Represent
   if (!token) throw new ConsultaIdentidadError(503,
     `Falta la credencial privada de ${proveedor}. Configúrala en el backend.`);
 
+  return consultaReciente(`${proveedor}:${ruc}`, () => solicitarRepresentantes(ruc, proveedor, token));
+}
+
+async function solicitarRepresentantes(ruc: string, proveedor: ProveedorRepresentantes, token: string) {
   const url = proveedor === 'ELRUC'
     ? `https://elruc.pe/api/v1/ruc/${ruc}?incluir=representantes`
     : 'https://api.consultasperu.com/api/v1/query/ruc-representantes';

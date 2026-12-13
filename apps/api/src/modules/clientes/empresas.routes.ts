@@ -73,8 +73,7 @@ router.post('/', async (req, res, next) => {
   try {
     const guardada = await prisma.empresa.findUnique({ where: { ruc } });
     if (guardada) { res.status(409).json({ message: 'La empresa ya existe. Busca su RUC para continuar. No se cambia el representante desde este formulario.' }); return; }
-    // Si fue seleccionado en búsqueda automática, corroborar nuevamente el DNI
-    // en backend: el cliente no puede suplantar el resultado manipulando el navegador.
+    // El backend corrobora el DNI con la última respuesta del proveedor todavía vigente.
     if (consultaAutomatica) {
       const representantes = await consultarRepresentantesRuc(ruc);
       if (!representantes.some(r => r.dni === representanteDni)) {
@@ -82,7 +81,7 @@ router.post('/', async (req, res, next) => {
         return;
       }
     }
-    // Los datos de la razón social se consultan de nuevo en backend, no se aceptan del formulario.
+    // La razón social proviene del proveedor y puede reutilizar la consulta previa del backend.
     const datosEmpresa = await obtenerDatosEmpresa(ruc);
     // Nombre del representante = datos reales consultados por DNI, nunca transcripción libre.
     const equivalentes = [representanteDni, crearRuc10DesdeDni(representanteDni)];
