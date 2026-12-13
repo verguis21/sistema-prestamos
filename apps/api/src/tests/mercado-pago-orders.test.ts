@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { configMercadoPagoOrders, crearOrdenMercadoPago, firmaWebhookMercadoPago,
+import { configMercadoPagoOrders, consultarImporteMercadoPago, crearOrdenMercadoPago, firmaWebhookMercadoPago,
   leerOrdenMercadoPago, prepararOrdenMercadoPago, resultadoOrden } from '../modules/prestamos/mercado-pago-orders.js';
 
 const entorno = {
@@ -40,6 +40,10 @@ test('no prepara un cobro por debajo del mínimo ni habilita reintentos de check
     { id: 'debvisa', payment_type_id: 'debit_card', status: 'active', min_allowed_amount: 3 },
     { id: 'yape', payment_type_id: 'debit_card', status: 'active', min_allowed_amount: 1 },
   ]));
+  assert.deepEqual(await consultarImporteMercadoPago(config, 100), {
+    TARJETA: { admiteImporte: false, minimo: 3 },
+    YAPE: { admiteImporte: true, minimo: 1 },
+  });
   assert.deepEqual(await prepararOrdenMercadoPago(config, referencia, 100, 'TARJETA'),
     { ok: false, mensaje: 'El mínimo informado por Mercado Pago para este medio es S/ 3.00.' });
   const permitido = await prepararOrdenMercadoPago(config, referencia, 500, 'TARJETA');

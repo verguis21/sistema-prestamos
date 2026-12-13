@@ -18,7 +18,7 @@ import {
 import type { CobroProntoPaga, MedioPago } from '../../../generated/prisma/client.js';
 import type { OrdenMercadoPago } from '../../../generated/prisma/client.js';
 import { configMercadoPagoOrders, crearOrdenMercadoPago, ErrorMercadoPagoOrders, firmaWebhookMercadoPago,
-  leerOrdenMercadoPago, medioMercadoPago, prepararOrdenMercadoPago, resultadoOrden } from './mercado-pago-orders.js';
+  consultarImporteMercadoPago, leerOrdenMercadoPago, medioMercadoPago, prepararOrdenMercadoPago, resultadoOrden } from './mercado-pago-orders.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('ASESOR'));
@@ -631,6 +631,22 @@ async function iniciarOrdenPendiente(config: ConfigOrders, orden: OrdenMercadoPa
 
 router.get('/mercado-pago/configuracion', (_req, res) => {
   res.json({ modo: configMercadoPagoOrders()?.modo ?? (configuracionCheckout() ? 'preferences' : null) });
+});
+
+router.get('/mercado-pago/consultar-importe', async (req, res) => {
+  const config = configMercadoPagoOrders();
+  if (!config) { res.status(404).json({ message: 'Mercado Pago no está habilitado.' }); return; }
+  const importe = nuevaOrden.shape.monto.safeParse(req.query.monto);
+  const monto = importe.success ? centimos(importe.data) : 0;
+  if (!Number.isSafeInteger(monto) || monto <= 0) {
+    res.status(400).json({ message: 'Indica un importe positivo en soles.' });
+    return;
+  }
+  try {
+    res.json(await consultarImporteMercadoPago(config, monto));
+  } catch {
+    res.status(502).json({ message: 'Mercado Pago no pudo confirmar los importes admitidos.' });
+  }
 });
 
 router.post('/:id/mercado-pago/ordenes', async (req, res, next) => {

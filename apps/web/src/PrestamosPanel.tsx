@@ -220,6 +220,21 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
     finally { setOcupado(false) }
   }
 
+  async function verificarImporte() {
+    setOcupado(true); setError(''); setAviso('')
+    try {
+      type Disponibilidad = { admiteImporte: boolean; minimo: number | null }
+      const resultado = await peticion<Record<typeof medio, Disponibilidad>>(
+        `/api/prestamos/mercado-pago/consultar-importe?monto=${encodeURIComponent(monto)}`,
+      )
+      const datos = resultado[medio]
+      const nombreMedio = medio === 'YAPE' ? 'Yape' : 'Tarjeta'
+      const minimo = datos.minimo == null ? '' : ` Mínimo informado: ${moneda(String(datos.minimo))}.`
+      setAviso(`${nombreMedio}: ${datos.admiteImporte ? 'importe admitido por Mercado Pago.' : 'Mercado Pago no confirmó este importe.'}${minimo}`)
+    } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo consultar el importe.') }
+    finally { setOcupado(false) }
+  }
+
   return <form className="pago-form" aria-labelledby="mercado-orden-titulo" onSubmit={enviar}>
     <h3 id="mercado-orden-titulo">Mercado Pago · cuota {numeroCuota}</h3>
     {modo === 'prueba' && <p className="muted">Pago de prueba en el entorno académico.</p>}
@@ -227,9 +242,9 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
     {!orden && <>
       <label htmlFor="mercado-orden-importe">Importe (S/)</label>
       <input id="mercado-orden-importe" type="number" min="0.01" max={saldo} step="0.01"
-        value={monto} onChange={e => setMonto(e.target.value)} required disabled={ocupado} />
+        value={monto} onChange={e => { setMonto(e.target.value); setAviso('') }} required disabled={ocupado} />
       <label htmlFor="mercado-orden-medio">Medio de pago</label>
-      <select id="mercado-orden-medio" value={medio} disabled={ocupado} onChange={e => setMedio(e.target.value as typeof medio)}>
+      <select id="mercado-orden-medio" value={medio} disabled={ocupado} onChange={e => { setMedio(e.target.value as typeof medio); setAviso('') }}>
         <option value="TARJETA">Tarjeta</option><option value="YAPE">Yape</option>
       </select>
     </>}
@@ -244,6 +259,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
     <div className="pago-acciones">
       {(!orden || (orden.estado === 'PENDIENTE' && !orden.url)) &&
         <button type="submit" className="refresh-list" disabled={ocupado}>{orden ? 'Recuperar enlace de la orden' : 'Generar enlace de pago'}</button>}
+      {!orden && <button type="button" className="refresh-list" disabled={ocupado || Number(monto) <= 0 || Number(monto) > saldo} onClick={() => void verificarImporte()}>Verificar importe</button>}
       {orden?.estado === 'PENDIENTE' && orden.url && <a className="submit pago-enlace" href={orden.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago ↗</a>}
       <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>
         {orden?.estado === 'APLICADO' ? 'Ver comprobante' : 'Consultar estado'}

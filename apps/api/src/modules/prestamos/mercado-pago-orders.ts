@@ -50,16 +50,34 @@ const metodo = z.object({ id: z.string(), payment_type_id: z.string(), status: z
   max_allowed_amount: z.number().nonnegative().nullable().optional(),
 });
 
-export async function prepararOrdenMercadoPago(config: Config, id: string, monto: number, medio: MedioMercadoPago) {
+async function mediosActivos(config: Config) {
   const metodos = z.array(metodo).parse(await consultar(config, '/v1/payment_methods'));
-  const activos = metodos.filter(m => m.status === 'active');
+  return metodos.filter(m => m.status === 'active');
+}
+
+function evaluarMedio(activos: z.infer<typeof metodo>[], monto: number, medio: MedioMercadoPago) {
   const elegidos = activos.filter(m => medio === 'YAPE' ? m.id === 'yape' : m.id !== 'yape' && tipoTarjeta.test(m.payment_type_id));
   const permitidos = elegidos.filter(m => m.min_allowed_amount != null && monto >= centimos(m.min_allowed_amount) &&
     (!m.max_allowed_amount || monto <= centimos(m.max_allowed_amount)));
+  const minimos = elegidos.flatMap(m => m.min_allowed_amount == null ? [] : [m.min_allowed_amount]);
+  return { permitidos, minimo: minimos.length ? Math.min(...minimos) : null };
+}
+
+export async function consultarImporteMercadoPago(config: Config, monto: number) {
+  const activos = await mediosActivos(config);
+  function disponibilidad(medio: MedioMercadoPago) {
+    const { permitidos, minimo } = evaluarMedio(activos, monto, medio);
+    return { admiteImporte: permitidos.length > 0, minimo };
+  }
+  return { TARJETA: disponibilidad('TARJETA'), YAPE: disponibilidad('YAPE') };
+}
+
+export async function prepararOrdenMercadoPago(config: Config, id: string, monto: number, medio: MedioMercadoPago) {
+  const activos = await mediosActivos(config);
+  const { permitidos, minimo } = evaluarMedio(activos, monto, medio);
   if (!permitidos.length) {
-    const minimos = elegidos.flatMap(m => m.min_allowed_amount == null ? [] : [m.min_allowed_amount]);
-    return { ok: false, mensaje: minimos.length && monto < centimos(Math.min(...minimos))
-      ? `El mínimo informado por Mercado Pago para este medio es S/ ${Math.min(...minimos).toFixed(2)}.`
+    return { ok: false, mensaje: minimo != null && monto < centimos(minimo)
+      ? `El mínimo informado por Mercado Pago para este medio es S/ ${minimo.toFixed(2)}.`
       : 'Mercado Pago no confirmó un medio habilitado para este importe.' } as const;
   }
   const tiposPermitidos = new Set(permitidos.map(m => m.payment_type_id));
