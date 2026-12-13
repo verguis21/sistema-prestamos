@@ -39,6 +39,12 @@ function elegirDocumento(cliente: Cliente, consultado: string): DocumentoOperaci
     ?? { tipoDocumento: cliente.tipoDocumento, numeroDocumento: cliente.numeroDocumento }
 }
 const rotuloDocumento = (d: DocumentoOperacion) => `${d.tipoDocumento === 'RUC10' ? 'RUC 10' : d.tipoDocumento === 'RUC20' ? 'RUC 20' : 'DNI'} ${d.numeroDocumento}`
+const documentoRegistrado = (prestamo: Detalle): DocumentoOperacion => prestamo.empresa
+  ? { tipoDocumento: 'RUC20', numeroDocumento: prestamo.empresa.ruc }
+  : {
+    tipoDocumento: prestamo.tipoDocumentoOperacion ?? prestamo.cliente.tipoDocumento,
+    numeroDocumento: prestamo.numeroDocumentoOperacion ?? prestamo.cliente.numeroDocumento,
+  }
 // El cliente conserva su documento principal, pero el resultado de búsqueda
 // debe mostrar claramente el DNI/RUC que el asesor escribió para esta operación.
 function rotuloHallazgo(cliente: Cliente, busqueda: string): string {
@@ -277,11 +283,21 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [textoCliente, setTextoCliente] = useState(clienteInicial ? `${clienteInicial.apellidos}, ${clienteInicial.nombres} · ${rotuloDocumento(clienteInicial.documentoOperacion ?? elegirDocumento(clienteInicial, clienteInicial.numeroDocumento))}` : '')
   const [coincidencias, setCoincidencias] = useState<Cliente[]>([])
   const [clienteSeleccionado, setClienteSeleccionado] = useState<Cliente | null>(clienteInicial)
+  const [clienteId, setClienteId] = useState(clienteInicial?.id ?? '')
   const [documentoOperacion, setDocumentoOperacion] = useState<DocumentoOperacion | null>(clienteInicial ? (clienteInicial.documentoOperacion ?? elegirDocumento(clienteInicial, clienteInicial.numeroDocumento)) : null)
+  const [elegibilidad, setElegibilidad] = useState<{ consulta: string; motivo: string | null; error?: string } | null>(null)
+  const [revisarElegibilidad, setRevisarElegibilidad] = useState(0)
+  const consultaElegibilidad = clienteId && documentoOperacion ? new URLSearchParams({
+    clienteId,
+    tipoDocumentoOperacion: documentoOperacion.tipoDocumento,
+    numeroDocumentoOperacion: documentoOperacion.numeroDocumento,
+    ...(documentoOperacion.empresaId ? { empresaId: documentoOperacion.empresaId } : {}),
+  }).toString() : ''
+  const resultadoElegibilidad = elegibilidad?.consulta === consultaElegibilidad ? elegibilidad : null
+  const puedeSolicitar = Boolean(resultadoElegibilidad && !resultadoElegibilidad.motivo && !resultadoElegibilidad.error)
   const [buscandoCliente, setBuscandoCliente] = useState(false)
   const [errorCliente, setErrorCliente] = useState('')
   const [prestamos, setPrestamos] = useState<PrestamoLista[]>([])
-  const [clienteId, setClienteId] = useState(clienteInicial?.id ?? '')
   const [monto, setMonto] = useState('1000')
   const [plazoMeses, setPlazoMeses] = useState(12)
   const [hoy,setHoy] = useState(fechaLocal)
@@ -360,6 +376,22 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     if (!respuesta.ok) throw new Error(data.message ?? 'No fue posible completar la operación.')
     return data
   }
+
+  useEffect(() => {
+    if (!consultaElegibilidad) { setElegibilidad(null); return }
+    const abort = new AbortController()
+    setElegibilidad(null)
+    peticion<{ motivo: string | null }>(`/api/prestamos/elegibilidad?${consultaElegibilidad}`, { signal: abort.signal })
+      .then(({ motivo }) => {
+        if (!abort.signal.aborted) setElegibilidad({ consulta: consultaElegibilidad, motivo })
+      })
+      .catch(e => {
+        if (!abort.signal.aborted) setElegibilidad({ consulta: consultaElegibilidad, motivo: null,
+          error: e instanceof Error ? e.message : 'No se pudo verificar la cartera del solicitante.' })
+      })
+    return () => abort.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, consultaElegibilidad, revisarElegibilidad])
 
   useEffect(() => {
     const busqueda = textoCliente.trim()
@@ -473,7 +505,9 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const formulario = { clienteId, monto: monto.trim(), plazoMeses, fechaPrestamo, tipoDocumentoOperacion: documentoOperacion?.tipoDocumento, numeroDocumentoOperacion: documentoOperacion?.numeroDocumento, ...(documentoOperacion?.empresaId ? { empresaId: documentoOperacion.empresaId } : {}) }
 
   async function simular(e: FormEvent) {
-    e.preventDefault(); setOcupado(true); setError(''); setMensaje(''); setPreview(null)
+    e.preventDefault()
+    if (!puedeSolicitar || ocupado) return
+    setOcupado(true); setError(''); setMensaje(''); setPreview(null)
     try {
       const resultado = await peticion<Preview>('/api/prestamos/simular', { method: 'POST', body: JSON.stringify(formulario) })
       setPreview(resultado)
@@ -518,6 +552,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     try {
       const resultado = await peticion<{ prestamo: Detalle }>(`/api/prestamos/${guardado.id}`)
       mostrarCronograma(resultado.prestamo)
+      setContratoAbierto(true)
     } catch {
       // El préstamo YA está guardado: no mostrar un error falso de guardado.
       setMensaje('Préstamo guardado. No se pudo abrir el cronograma automáticamente; búscalo en el listado con «Ver cronograma».')
@@ -649,10 +684,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
 
   if (modalAbierto && detalle && contratoAbierto) {
     const persona = `${detalle.cliente.nombres} ${detalle.cliente.apellidos}`
-    const documento = rotuloDocumento({
-      tipoDocumento: detalle.tipoDocumentoOperacion ?? detalle.cliente.tipoDocumento,
-      numeroDocumento: detalle.numeroDocumentoOperacion ?? detalle.cliente.numeroDocumento,
-    })
+    const documento = rotuloDocumento(documentoRegistrado(detalle))
     const documentoPersonal = rotuloDocumento({ tipoDocumento: detalle.cliente.tipoDocumento, numeroDocumento: detalle.cliente.numeroDocumento })
     const prestatario = detalle.empresa?.razonSocial ?? persona
     const documentoPrestatario = detalle.empresa ? `RUC ${detalle.empresa.ruc}` : documento
@@ -726,29 +758,57 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   // Detalle del cronograma como pantalla completa. No bloqueamos body ni
   // creamos una segunda barra de desplazamiento para decenas de cuotas.
   if (modalAbierto && detalle && recibo) {
-    return <div className="clientes-view prestamos-view prestamos-detail-view"><article className="schedule-page recibo-page">
+    const doc = documentoRegistrado(detalle)
+    const factura = doc.tipoDocumento !== 'DNI'
+    const nombre = detalle.empresa?.razonSocial ?? `${detalle.cliente.nombres} ${detalle.cliente.apellidos}`
+    const conceptos = [
+      { etiqueta: 'Capital amortizado', monto: recibo.capital },
+      { etiqueta: 'Interés pagado', monto: recibo.interes },
+      { etiqueta: 'Mora pagada', monto: recibo.mora },
+    ]
+    return <div className="clientes-view prestamos-view prestamos-detail-view"><article className={`schedule-page recibo-page ${factura ? 'recibo-factura' : 'recibo-boleta'}`}>
       <div className="schedule-page-toolbar no-print">
         <button className="schedule-back" onClick={()=>setRecibo(null)}>← Volver al cronograma</button>
         <button className="schedule-print" onClick={()=>window.print()}>Imprimir / guardar PDF</button>
       </div>
-      <header className="schedule-page-heading"><div><span className="eyebrow">COMPROBANTE INTERNO ACADÉMICO</span><h1>Pago registrado</h1><p>N.º {recibo.id}</p></div></header>
+      <header className="schedule-page-heading">
+        <div><span className="eyebrow">{nombreComercial} · Constancia interna</span>
+          <h1>{factura ? 'Factura · formato académico' : 'Boleta · formato académico'}</h1>
+          <p>Referencia de pago {recibo.id}</p>
+        </div>
+      </header>
+      <p className="recibo-nota">Constancia de la cuota pagada, sin validez tributaria.</p>
+      {factura ? <section className="recibo-receptor" aria-label="Datos del receptor">
+        <dl className="recibo-datos">
+          <dt>Emisor</dt><dd>{datosPrestamista.razonSocial || nombreComercial}</dd>
+          {datosPrestamista.ruc && <><dt>RUC del emisor</dt><dd>{datosPrestamista.ruc}</dd></>}
+          {datosPrestamista.domicilio && <><dt>Domicilio del emisor</dt><dd>{datosPrestamista.domicilio}</dd></>}
+          <dt>{detalle.empresa ? 'Razón social' : 'Titular del RUC'}</dt><dd>{nombre}</dd>
+          <dt>RUC del receptor</dt><dd>{doc.numeroDocumento}</dd>
+          {detalle.empresa && <><dt>Representante registrado</dt><dd>{detalle.cliente.nombres} {detalle.cliente.apellidos}</dd></>}
+        </dl>
+      </section> : <dl className="recibo-datos recibo-receptor">
+        <dt>Cliente</dt><dd>{nombre}</dd>
+        <dt>DNI</dt><dd>{doc.numeroDocumento}</dd>
+      </dl>}
       <dl className="recibo-datos">
-        <dt>Cliente</dt><dd>{detalle.empresa?.razonSocial ?? `${detalle.cliente.nombres} ${detalle.cliente.apellidos}`}</dd>
-        <dt>Documento</dt><dd>{detalle.numeroDocumentoOperacion ?? detalle.cliente.numeroDocumento}</dd>
         <dt>Préstamo / cuota</dt><dd>{detalle.id} / {recibo.cuota.numeroCuota}</dd>
         <dt>Sucursal de origen</dt><dd>{detalle.agencia.nombre}</dd>
         <dt>Sucursal receptora</dt><dd>{recibo.agencia.nombre}</dd>
         <dt>Asesor</dt><dd>{recibo.trabajador.nombres} {recibo.trabajador.apellidos}</dd>
         <dt>Fecha</dt><dd>{recibo.fechaPago.slice(0,10)}</dd>
         <dt>Medio</dt><dd>{recibo.medio} {recibo.referencia ?? ''}</dd>
-        <dt>Capital amortizado</dt><dd>{moneda(recibo.capital)}</dd>
-        <dt>Interés pagado</dt><dd>{moneda(recibo.interes)}</dd>
-        <dt>Mora pagada</dt><dd>{moneda(recibo.mora)}</dd>
-        <dt>Total recibido</dt><dd><strong>{moneda(recibo.monto)}</strong></dd>
         <dt>Capital restante</dt><dd>{moneda(recibo.capitalPendiente)}</dd>
         <dt>Mora restante</dt><dd>{moneda(recibo.moraPendiente)}</dd>
       </dl>
-      <p className="muted">Documento de demostración. No constituye comprobante tributario.</p>
+      {factura ? <table className="schedule-table recibo-conceptos" aria-label="Detalle de la cuota pagada">
+        <thead><tr><th scope="col">Concepto</th><th scope="col">Importe</th></tr></thead>
+        <tbody>{conceptos.map(c => <tr key={c.etiqueta}><th scope="row">{c.etiqueta}</th><td>{moneda(c.monto)}</td></tr>)}</tbody>
+        <tfoot><tr><th scope="row">Total recibido</th><td><strong>{moneda(recibo.monto)}</strong></td></tr></tfoot>
+      </table> : <dl className="recibo-datos recibo-conceptos">
+        {conceptos.map(c => <div key={c.etiqueta}><dt>{c.etiqueta}</dt><dd>{moneda(c.monto)}</dd></div>)}
+        <div className="recibo-total"><dt>Total recibido</dt><dd><strong>{moneda(recibo.monto)}</strong></dd></div>
+      </dl>}
     </article></div>
   }
   if (modalAbierto && detalle) {
@@ -772,7 +832,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
               {detalle.cliente.apellidos}, {detalle.cliente.nombres}
             </p>
             <p className="muted schedule-page-documento">
-              {detalle.tipoDocumentoOperacion ?? detalle.cliente.tipoDocumento} {detalle.numeroDocumentoOperacion ?? detalle.cliente.numeroDocumento}
+              {rotuloDocumento(documentoRegistrado(detalle))}
             </p>
           </div>
           <div className="schedule-page-status">
@@ -958,12 +1018,12 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
               <p className="loan-client-feedback" role="status">Sin coincidencias. Si es nuevo, regístralo primero en Clientes.</p>}
             {!clienteSeleccionado && coincidencias.length > 0 && <div className="loan-client-results" aria-label="Clientes encontrados">
               {coincidencias.map(c => <button className="loan-client-option" type="button" key={c.id} onClick={() => seleccionarCliente(c)}>
-                <strong>{c.apellidos}, {c.nombres}</strong>
+                <strong>{c.empresaOperacion?.razonSocial ?? `${c.apellidos}, ${c.nombres}`}</strong>
                 <small>{rotuloHallazgo(c, textoCliente)}</small>
               </button>)}
             </div>}
             {clienteSeleccionado && <div className="loan-client-selected" role="status">
-              <span><strong>Cliente seleccionado</strong><small>{clienteSeleccionado.apellidos}, {clienteSeleccionado.nombres}</small></span>
+              <span><strong>{documentoOperacion?.tipoDocumento === 'RUC20' ? clienteSeleccionado.empresaOperacion?.razonSocial : 'Cliente seleccionado'}</strong><small>{clienteSeleccionado.apellidos}, {clienteSeleccionado.nombres}</small></span>
               <button type="button" className="refresh-list" onClick={() => escribirBusquedaCliente('')}>Cambiar</button>
             </div>}
             {clienteSeleccionado && documentoOperacion && <>
@@ -976,16 +1036,20 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
                 {documentosDisponibles(clienteSeleccionado).map(d => <option key={d.tipoDocumento} value={`${d.tipoDocumento}|${d.numeroDocumento}`}>{rotuloDocumento(d)}</option>)}
               </select>
               {clienteSeleccionado.empresaOperacion && <p className="empresa-context">Empresa: <strong>{clienteSeleccionado.empresaOperacion.razonSocial}</strong> · RUC {clienteSeleccionado.empresaOperacion.ruc}</p>}
-              <p className="loan-client-hint">Si usa RUC 20, la empresa queda asociada a la operación.</p>
+              {!resultadoElegibilidad && <p className="loan-client-feedback" role="status">Verificando el estado de la cartera...</p>}
+              {resultadoElegibilidad?.motivo && <p className="form-error notice" role="alert">{resultadoElegibilidad.motivo} No puede registrar un nuevo préstamo.</p>}
+              {resultadoElegibilidad?.error && <div className="form-error notice" role="alert">
+                {resultadoElegibilidad.error} <button className="refresh-list" type="button" onClick={() => { setElegibilidad(null); setRevisarElegibilidad(n => n + 1) }}>Volver a verificar</button>
+              </div>}
             </>}
           </div>
           <label htmlFor="loanMonto">Capital solicitado (S/)</label>
-          <input id="loanMonto" type="number" min="0.01" step="0.01" value={monto} onChange={e => { setMonto(e.target.value); invalidar() }} required />
+          <input id="loanMonto" type="number" min="0.01" step="0.01" value={monto} onChange={e => { setMonto(e.target.value); invalidar() }} disabled={!puedeSolicitar} required />
           <label htmlFor="loanPlazo">Plazo (meses)</label>
-          <input id="loanPlazo" type="number" min="1" step="1" value={plazoMeses} onChange={e => { setPlazoMeses(Number(e.target.value)); invalidar() }} required />
+          <input id="loanPlazo" type="number" min="1" step="1" value={plazoMeses} onChange={e => { setPlazoMeses(Number(e.target.value)); invalidar() }} disabled={!puedeSolicitar} required />
           <label htmlFor="loanFecha">Fecha de préstamo</label>
-          <input id="loanFecha" type="date" value={fechaPrestamo} onChange={e => { setFechaPrestamo(e.target.value); invalidar() }} required />
-          <button className="submit" type="submit" disabled={ocupado || !clienteId || !documentoOperacion}>{ocupado ? 'Procesando...' : 'Calcular cronograma'} <span aria-hidden="true">→</span></button>
+          <input id="loanFecha" type="date" value={fechaPrestamo} onChange={e => { setFechaPrestamo(e.target.value); invalidar() }} disabled={!puedeSolicitar} required />
+          <button className="submit" type="submit" disabled={ocupado || !puedeSolicitar}>{ocupado ? 'Procesando...' : 'Calcular cronograma'} <span aria-hidden="true">→</span></button>
         </form>
         {preview && <div className="person-result">
           <span className="status-pill">Vista previa — no registrada</span>

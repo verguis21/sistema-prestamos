@@ -736,6 +736,14 @@ input:focus-visible,select:focus-visible,button:focus-visible { outline:3px soli
 .recibo-datos { display:grid; grid-template-columns:minmax(110px,1fr) minmax(0,2fr); gap:14px; padding:20px; }
 .recibo-datos dt { color:#4b6357; }
 .recibo-datos dd { margin:0; overflow-wrap:anywhere; }
+.recibo-nota { margin:16px 0; color:var(--brand-muted); }
+.recibo-boleta { max-width:680px; }
+.recibo-receptor { margin:0; border-radius:10px; background:var(--brand-pale); }
+.recibo-boleta .recibo-conceptos { display:block; margin-bottom:0; border-top:1px solid var(--brand-line); }
+.recibo-boleta .recibo-conceptos > div { display:flex; justify-content:space-between; gap:14px; padding-block:4px; }
+.recibo-boleta .recibo-conceptos .recibo-total { margin-top:8px; padding-top:10px; border-top:1px solid var(--brand-line); }
+.recibo-factura .recibo-conceptos { width:100%; }
+.recibo-factura .recibo-conceptos :is(th, td):last-child { text-align:right; }
 @media print { .recibo-page { box-shadow:none; border:0; } .recibo-datos { font-size:12pt; } }
 .contrato-page .recibo-datos { padding-inline:0; }
 .contrato-page > p { max-width:75ch; }

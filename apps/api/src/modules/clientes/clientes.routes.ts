@@ -59,7 +59,7 @@ router.get("/existente", async (req, res, next) => {
         id: true, tipoDocumento: true, numeroDocumento: true,
         nombres: true, apellidos: true, proveedorIdentidad: true,
         identidadVerificada: true, creadoEn: true,
-        prestamos: { select: { estado: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true, interes:true, capitalPagado:true, interesPagado:true } } } },
+        prestamos: { where: { empresaId: null }, select: { estado: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true, interes:true, capitalPagado:true, interesPagado:true } } } },
       },
     });
     const { prestamos: prestamosCliente = [], ...datosCliente } = cliente ?? {};
@@ -169,7 +169,7 @@ router.get("/", async (_req, res, next) => {
         id: true, tipoDocumento: true, numeroDocumento: true,
         nombres: true, apellidos: true, proveedorIdentidad: true,
         identidadVerificada: true, creadoEn: true,
-        prestamos: { select: { estado: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true, interes:true, capitalPagado:true, interesPagado:true } } } },
+        prestamos: { where: { empresaId: null }, select: { estado: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true, cuotas: { select: { estado: true, fechaVencimiento: true, montoCuota: true, capital: true, interes:true, capitalPagado:true, interesPagado:true } } } },
       },
     });
     const hoy = fechaPeru();

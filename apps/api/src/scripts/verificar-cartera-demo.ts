@@ -3,6 +3,7 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { crearRuc10DesdeDni } from '../modules/clientes/documentos.js';
 if(process.env.ENABLE_DEMO_SEED!=='true'||process.env.DEMO_DATABASE_CONFIRMATION!=='BASE_AISLADA')
  throw new Error('Solo entorno demo aislado');
 const base=(process.env.DEMO_API_URL??'http://localhost:3000').replace(/\/$/,'');
@@ -33,6 +34,21 @@ for (const excluido of ['90000004','90000005','90000006','90000009']) {
 }
 const judicial=await req('/api/prestamos?buscar=90000004',trujillo);
 assert.equal(judicial.prestamos[0].estadoCalculado,'EXTRAJUDICIAL');
+for (const caso of [
+  { tipo: 'DNI', numero: '90000003', estado: 'MOROSO' },
+  { tipo: 'RUC10', numero: crearRuc10DesdeDni('90000003'), estado: 'MOROSO' },
+  { tipo: 'DNI', numero: '90000004', estado: 'EXTRAJUDICIAL' },
+]) {
+  const { clientes } = await req('/api/clientes/buscar?q=' + caso.numero, trujillo);
+  const identidad = {
+    clienteId: clientes[0].id, tipoDocumentoOperacion: caso.tipo, numeroDocumentoOperacion: caso.numero,
+  };
+  const evaluacion = await req('/api/prestamos/elegibilidad?' + new URLSearchParams(identidad), trujillo);
+  assert.equal(evaluacion.estado, caso.estado);
+  const solicitud = { ...identidad, monto: '5.00', plazoMeses: 1, fechaPrestamo: lista.fechaCorte };
+  await req('/api/prestamos/simular', trujillo, solicitud, 409);
+  await req('/api/prestamos', trujillo, solicitud, 409);
+}
 const pagado=await req('/api/prestamos?buscar=90000005',trujillo);
 assert.equal(pagado.prestamos[0].color,'negro');
 for (const [i, sucursal] of ['Chiclayo','Chimbote','Piura','Tumbes'].entries()) {

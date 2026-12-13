@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { documentoCorrespondeACliente } from '../clientes/documentos.js';
-import { evaluarPrestamo, estadoDeCuota, fechaPeru, centimos } from './estados.js';
+import { evaluarPrestamo, estadoDeCliente, estadoDeCuota, fechaPeru, centimos } from './estados.js';
 import { z } from 'zod';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { prisma } from '../../lib/prisma.js';
@@ -23,15 +23,17 @@ import { configMercadoPagoOrders, crearOrdenMercadoPago, ErrorMercadoPagoOrders,
 const router = Router();
 router.use(requireAuth, requireRole('ASESOR'));
 
-const solicitud = z.object({
+const identidadOperacion = z.object({
   clienteId: z.string().uuid(),
-  monto: z.string().trim(),
-  plazoMeses: z.number().int().min(1).max(MAX_CUOTAS_TECNICO),
-  fechaPrestamo: z.string(),
   tipoDocumentoOperacion: z.enum(['DNI', 'RUC10', 'RUC20']),
   numeroDocumentoOperacion: z.string().trim().min(8).max(11),
   empresaId: z.string().uuid().optional(),
 }).strict();
+const solicitud = identidadOperacion.extend({
+  monto: z.string().trim(),
+  plazoMeses: z.number().int().min(1).max(MAX_CUOTAS_TECNICO),
+  fechaPrestamo: z.string(),
+});
 
 class ReglaNegocioError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
@@ -49,7 +51,7 @@ function interpretar(body: unknown) {
   }
 }
 
-async function comprobarCliente(clienteId: string, cliente: Pick<typeof prisma, 'prestamo' | 'cliente'>) {
+async function comprobarCliente(clienteId: string, cliente: Pick<typeof prisma, 'cliente'>) {
   const existente = await cliente.cliente.findUnique({
     where: { id: clienteId }, select: { id: true, nombres: true, apellidos: true, tipoDocumento: true,
       numeroDocumento: true, proveedorIdentidad: true },
@@ -58,6 +60,24 @@ async function comprobarCliente(clienteId: string, cliente: Pick<typeof prisma, 
     throw new ReglaNegocioError(400, 'Selecciona un cliente registrado con datos consultados al proveedor.');
   }
   return existente;
+}
+
+async function consultarElegibilidad(datos: z.infer<typeof identidadOperacion>, db: Pick<typeof prisma, 'cliente' | 'empresa' | 'prestamo'>) {
+  const cliente = await comprobarCliente(datos.clienteId, db);
+  await validarDocumentoDelPrestamo(cliente, datos, db);
+  const prestamos = await db.prestamo.findMany({
+    where: datos.empresaId ? { empresaId: datos.empresaId } : { clienteId: cliente.id, empresaId: null },
+    select: {
+      estado: true, moraPendiente: true, moraCalculadaHasta: true, moraSuspendidaHasta: true,
+      cuotas: { select: { fechaVencimiento: true, estado: true, montoCuota: true, capital: true, interes: true, capitalPagado: true, interesPagado: true } },
+    },
+  });
+  const hoy = fechaPeru();
+  const estado = estadoDeCliente(prestamos.map(p => evaluarPrestamo(p, hoy).estadoCalculado));
+  const sujeto = datos.empresaId ? 'La empresa' : 'El solicitante';
+  const motivo = estado === 'EXTRAJUDICIAL' ? `${sujeto} tiene un préstamo en cobranza judicial.`
+    : estado === 'MOROSO' ? `${sujeto} tiene cuotas o mora pendientes de regularización.` : null;
+  return { cliente, estado, motivo };
 }
 
 async function validarDocumentoDelPrestamo(
@@ -97,11 +117,21 @@ function responderError(res: import('express').Response, next: import('express')
   next(error);
 }
 
+router.get('/elegibilidad', async (req, res, next) => {
+  const identidad = identidadOperacion.safeParse(req.query);
+  if (!identidad.success) { res.status(400).json({ message: 'Selecciona un documento registrado.' }); return; }
+  try {
+    const { estado, motivo } = await consultarElegibilidad(identidad.data, prisma);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ estado, motivo });
+  } catch (e) { responderError(res, next, e); }
+});
+
 router.post('/simular', async (req, res, next) => {
   try {
     const datos = interpretar(req.body);
-    const cliente = await comprobarCliente(datos.clienteId, prisma);
-    await validarDocumentoDelPrestamo(cliente, datos, prisma);
+    const { cliente, motivo } = await consultarElegibilidad(datos, prisma);
+    if (motivo) throw new ReglaNegocioError(409, motivo);
     const cronograma = cronogramaValidado(datos);
     res.json({
       cliente,
@@ -118,13 +148,14 @@ router.post('/', async (req, res, next) => {
     const trabajador = res.locals.trabajador as { id: string; agencia: { id: string } };
     // Comprobación y creación dentro de la misma operación transaccional.
     const registrado = await prisma.$transaction(async tx => {
-      const cliente = await tx.cliente.findUnique({
-        where: { id: datos.clienteId },
-        select: { id: true, proveedorIdentidad: true, tipoDocumento: true, numeroDocumento: true },
-      });
-      if (!cliente?.proveedorIdentidad) throw new ReglaNegocioError(400, 'Cliente no registrado o sin datos del proveedor.');
-      // Se valida otra vez al GUARDAR. Nunca confiar solo en la vista previa del navegador.
-      await validarDocumentoDelPrestamo(cliente, datos, tx);
+      // Las altas simultáneas del mismo deudor comparten este bloqueo.
+      if (datos.tipoDocumentoOperacion === 'RUC20' && datos.empresaId) {
+        await tx.$queryRaw`SELECT "id" FROM "Empresa" WHERE "id" = ${datos.empresaId} FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT "id" FROM "Cliente" WHERE "id" = ${datos.clienteId} FOR UPDATE`;
+      }
+      const { motivo } = await consultarElegibilidad(datos, tx);
+      if (motivo) throw new ReglaNegocioError(409, motivo);
       const nuevoPrestamo = await tx.prestamo.create({
         data: {
           clienteId: datos.clienteId,
