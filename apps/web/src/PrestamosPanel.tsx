@@ -129,8 +129,8 @@ function MercadoPagoPrueba({ prestamoId, cuotaId, numeroCuota, saldo, peticion, 
     } finally { setOcupado(false) }
   }
 
-  return <form className="client-card pago-form no-print" aria-labelledby="mercado-pago-prueba-title" onSubmit={generar}>
-    <h2 id="mercado-pago-prueba-title">Mercado Pago · prueba de la cuota {numeroCuota}</h2>
+  return <form className="pago-form" aria-labelledby="mercado-pago-prueba-title" onSubmit={generar}>
+    <h3 id="mercado-pago-prueba-title">Mercado Pago · prueba de la cuota {numeroCuota}</h3>
     <p className="muted">Paga con el comprador de prueba y vuelve a consultar el estado para registrar el pago.</p>
     {maximo < 1 && !checkout && <p>El saldo disponible es menor a S/ 1.</p>}
     {maximo >= 1 && !checkout && <>
@@ -142,7 +142,7 @@ function MercadoPagoPrueba({ prestamoId, cuotaId, numeroCuota, saldo, peticion, 
       </div>
     </>}
     {checkout && <div className="pago-acciones">
-      <a href={checkout.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago (nueva pestaña)</a>
+      <a className="submit pago-enlace" href={checkout.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago ↗</a>
       <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>Consultar estado</button>
       <button type="button" className="refresh-list" disabled={ocupado}
         onClick={() => { recordarCheckout(null); setEstado(null); setError('') }}>Nueva prueba</button>
@@ -185,6 +185,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
   const [orden, setOrden] = useState(inicial)
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState('')
+  const [aviso, setAviso] = useState('')
   const alta = `/api/prestamos/${prestamoId}/mercado-pago/ordenes`
   const consulta = `/api/prestamos/${prestamoId}/cuotas/${cuotaId}/mercado-pago`
   const motivos: Record<string, string> = {
@@ -198,7 +199,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
   async function enviar(e: FormEvent) {
     e.preventDefault()
     if (ocupado) return
-    setOcupado(true); setError('')
+    setOcupado(true); setError(''); setAviso('')
     try {
       setOrden(await peticion<OrdenMercadoPago>(alta, {
         method: 'POST', body: JSON.stringify({ cuotaId, monto: orden?.monto ?? monto, medio: orden?.medio ?? medio }),
@@ -209,18 +210,20 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
 
   async function consultar() {
     if (ocupado) return
-    setOcupado(true); setError('')
+    setOcupado(true); setError(''); setAviso('')
     try {
       const actual = await peticion<OrdenMercadoPago | null>(consulta)
       setOrden(actual)
+      if (!actual) setAviso('Esta cuota todavía no tiene una orden en Mercado Pago.')
       if (actual?.pagoId) await mostrarComprobante(actual.pagoId)
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo consultar Mercado Pago.') }
     finally { setOcupado(false) }
   }
 
-  return <form className="client-card pago-form no-print" aria-labelledby="mercado-orden-titulo" onSubmit={enviar}>
-    <h2 id="mercado-orden-titulo">Mercado Pago · cuota {numeroCuota}</h2>
+  return <form className="pago-form" aria-labelledby="mercado-orden-titulo" onSubmit={enviar}>
+    <h3 id="mercado-orden-titulo">Mercado Pago · cuota {numeroCuota}</h3>
     {modo === 'prueba' && <p className="muted">Pago de prueba en el entorno académico.</p>}
+    {modo === 'produccion' && !orden && <p className="muted">El cliente completa el pago en Mercado Pago. La cuota se actualiza cuando se confirma la operación.</p>}
     {!orden && <>
       <label htmlFor="mercado-orden-importe">Importe (S/)</label>
       <input id="mercado-orden-importe" type="number" min="0.01" max={saldo} step="0.01"
@@ -236,11 +239,12 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       }[orden.estado]}
     </p>}
     {orden?.motivo && motivos[orden.motivo] && <p>{motivos[orden.motivo]}</p>}
+    {aviso && <p role="status">{aviso}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="pago-acciones">
       {(!orden || (orden.estado === 'PENDIENTE' && !orden.url)) &&
         <button type="submit" className="refresh-list" disabled={ocupado}>{orden ? 'Recuperar enlace de la orden' : 'Generar enlace de pago'}</button>}
-      {orden?.url && <a href={orden.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago</a>}
+      {orden?.estado === 'PENDIENTE' && orden.url && <a className="submit pago-enlace" href={orden.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago ↗</a>}
       <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>
         {orden?.estado === 'APLICADO' ? 'Ver comprobante' : 'Consultar estado'}
       </button>
@@ -283,6 +287,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [agenciaAplicada,setAgenciaAplicada] = useState<'AUTO'|'PROPIA'|'TODAS'>('AUTO')
   const [mostrarNuevo,setMostrarNuevo] = useState(Boolean(clienteInicial))
   const [cuotaPago,setCuotaPago] = useState<Fila|null>(null)
+  const [canalCobro, setCanalCobro] = useState<'manual' | 'enLinea'>('manual')
   const [montoPago,setMontoPago] = useState('')
   const [medioPago,setMedioPago] = useState<'EFECTIVO'|'YAPE'|'TRANSFERENCIA'>('EFECTIVO')
   const [referencia,setReferencia] = useState('')
@@ -296,6 +301,8 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [medioCheckout, setMedioCheckout] = useState<'TARJETA' | 'YAPE'>('TARJETA')
   const [correoCheckout, setCorreoCheckout] = useState('')
   const [celularCheckout, setCelularCheckout] = useState('')
+  const disponibleMercadoPrueba = modoMercadoPago === 'preferences' || (DEMO_EXPOSICION_LOCAL && !modoMercadoPago && !ambienteCheckout)
+  const disponibleEnLinea = Boolean(modoMercadoPago || ambienteCheckout || disponibleMercadoPrueba)
   const saldoCheckout = ((cuotaPago?.saldoCuotaCentimos ?? 0) + (detalle?.moraCentimos ?? 0)) / 100
   const limiteCheckout = ambienteCheckout === 'sandbox' ? 5 : medioCheckout === 'YAPE' ? 2000 : saldoCheckout
   const maximoCheckout = Math.min(limiteCheckout, saldoCheckout)
@@ -308,7 +315,12 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [avisoPago, setAvisoPago] = useState('')
   const previewRef = useRef<HTMLElement | null>(null)
   const cerrarRef = useRef<HTMLButtonElement | null>(null)
+  const encabezadoPagoRef = useRef<HTMLHeadingElement | null>(null)
   const scrollAnteriorRef = useRef(0)
+
+  useEffect(() => {
+    if (cuotaPago?.id) encabezadoPagoRef.current?.focus()
+  }, [cuotaPago?.id])
 
   async function peticion<T>(url: string, options: RequestInit = {}): Promise<T> {
     const limiteMs = options.method === 'POST' ? 30000 : 15000
@@ -520,6 +532,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     if (!detalle || !c.id) return
     const saldo = c.saldoCuotaCentimos || detalle?.moraCentimos || 0
     setCuotaPago(c); setMontoPago((saldo / 100).toFixed(2)); setMedioPago('EFECTIVO')
+    setCanalCobro('manual')
     setReferencia(''); setErrorPago(''); clavePago.current = crypto.randomUUID()
     setMontoCheckout((c.saldoCuotaCentimos ?? 0) + (detalle?.moraCentimos ?? 0) >= 100 ? '1.00' : '')
     setErrorCheckout(''); setCheckout(null)
@@ -531,7 +544,9 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     try {
       const { modo } = await peticion<{ modo: ModoMercadoPago }>('/api/prestamos/mercado-pago/configuracion')
       if (modo === 'prueba' || modo === 'produccion') {
-        setOrdenMercadoPago(await peticion<OrdenMercadoPago | null>(`/api/prestamos/${detalle.id}/cuotas/${c.id}/mercado-pago`))
+        const orden = await peticion<OrdenMercadoPago | null>(`/api/prestamos/${detalle.id}/cuotas/${c.id}/mercado-pago`)
+        setOrdenMercadoPago(orden)
+        if (orden?.estado === 'PENDIENTE' || orden?.estado === 'REVISION') setCanalCobro('enLinea')
       }
       setModoMercadoPago(modo)
       if (modo) return
@@ -539,7 +554,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
       setAmbienteCheckout(ambiente)
       if (ambiente) await consultarCheckout(detalle.id, c.id)
     } catch (e) {
-      setErrorCheckout(e instanceof Error ? e.message : 'No se pudo consultar ProntoPaga.')
+      setErrorCheckout(e instanceof Error ? e.message : 'No se pudo consultar la pasarela de pago.')
     } finally { setOcupado(false) }
   }
 
@@ -781,9 +796,23 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           </div>
         </section>
         <p className="schedule-note schedule-page-note">Sistema francés. La mora académica del 1 % diario sobre el capital pendiente se suspende tras amortizar hasta el siguiente vencimiento.</p>
-        {cuotaPago && <form className="client-card pago-form no-print" onSubmit={registrarPago}>
-          <h2>Registrar pago · cuota {cuotaPago.numeroCuota}</h2>
-          <p>Saldo de cuota: {moneda(String((cuotaPago.saldoCuotaCentimos??0)/100))} · Mora pendiente del préstamo: {moneda(String(detalle.moraCentimos/100))}</p>
+        {cuotaPago && <section className="client-card panel-cobro no-print" aria-labelledby="titulo-cobro">
+          <header className="panel-cobro-encabezado">
+            <div>
+              <h2 id="titulo-cobro" tabIndex={-1} ref={encabezadoPagoRef}>Pagar cuota {cuotaPago.numeroCuota}</h2>
+              <p className="muted">Vence el {cuotaPago.fechaVencimiento.slice(0, 10)}</p>
+            </div>
+            <dl className="panel-cobro-saldos">
+              <div><dt>Saldo de cuota</dt><dd>{moneda(String((cuotaPago.saldoCuotaCentimos ?? 0) / 100))}</dd></div>
+              <div><dt>Mora del préstamo</dt><dd>{moneda(String(detalle.moraCentimos / 100))}</dd></div>
+            </dl>
+          </header>
+          {disponibleEnLinea && <div className="panel-cobro-canales" role="group" aria-label="Canal de pago">
+            <button className="refresh-list" type="button" aria-pressed={canalCobro === 'manual'} onClick={() => setCanalCobro('manual')}>Registro manual</button>
+            <button className="refresh-list" type="button" aria-pressed={canalCobro === 'enLinea'} onClick={() => setCanalCobro('enLinea')}>Pago en línea</button>
+          </div>}
+          <div hidden={canalCobro !== 'manual'}>
+          <form className="pago-form" aria-label="Registro manual de pago" onSubmit={registrarPago}>
           <label htmlFor="pago-monto">Importe (S/)</label>
           <input id="pago-monto" type="number" min="0.01" step="0.01" max={((cuotaPago.saldoCuotaCentimos??0)+detalle.moraCentimos)/100} value={montoPago} onChange={e=>{setMontoPago(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/>
           <label htmlFor="pago-medio">Medio de pago</label>
@@ -791,17 +820,19 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           {medioPago!=='EFECTIVO'&&<><label htmlFor="pago-ref">Número de operación</label><input id="pago-ref" value={referencia} maxLength={100} onChange={e=>{setReferencia(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/></>}
           <p className="muted">Se aplica primero al capital de la cuota, luego al interés y finalmente a la mora. Sucursal receptora: {trabajador.agencia.nombre}.</p>
           {errorPago&&<p className="form-error" role="alert">{errorPago}</p>}
-          <div className="pago-acciones"><button className="submit" disabled={ocupado} type="submit">Confirmar pago</button><button className="refresh-list" disabled={ocupado} type="button" onClick={()=>setCuotaPago(null)}>Cancelar</button></div>
-        </form>}
+          <div className="pago-acciones"><button className="submit" disabled={ocupado} type="submit">Registrar pago recibido</button></div>
+          </form>
+          </div>
+          <div hidden={canalCobro !== 'enLinea'}>
         {cuotaPago?.id && (modoMercadoPago === 'prueba' || modoMercadoPago === 'produccion') &&
           <MercadoPagoOrders key={cuotaPago.id} prestamoId={detalle.id} cuotaId={cuotaPago.id}
             numeroCuota={cuotaPago.numeroCuota} saldo={saldoCheckout} modo={modoMercadoPago} inicial={ordenMercadoPago} peticion={peticion}
             mostrarComprobante={mostrarComprobanteMercadoPago} />}
-        {cuotaPago?.id && (modoMercadoPago === 'preferences' || (DEMO_EXPOSICION_LOCAL && !modoMercadoPago && !ambienteCheckout)) &&
+        {cuotaPago?.id && disponibleMercadoPrueba &&
           <MercadoPagoPrueba key={cuotaPago.id} prestamoId={detalle.id} cuotaId={cuotaPago.id}
             numeroCuota={cuotaPago.numeroCuota} saldo={saldoCheckout} peticion={peticion}
             mostrarComprobante={mostrarComprobanteMercadoPago} />}
-        {cuotaPago && ambienteCheckout && <form className="client-card pago-form no-print" aria-labelledby="prontopaga-title" onSubmit={prepararCheckout}>
+        {cuotaPago && ambienteCheckout && <form className="pago-form" aria-labelledby="prontopaga-title" onSubmit={prepararCheckout}>
           <h2 id="prontopaga-title">ProntoPaga · cuota {cuotaPago.numeroCuota}</h2>
           {ambienteCheckout === 'sandbox' && <p className="muted">Modo de prueba. Usa datos ficticios. El pago se registrará en la cartera de exposición.</p>}
           {ambienteCheckout && !checkout && maximoCheckout < 1 && <p>El saldo disponible es menor al mínimo de S/ 1 de ProntoPaga.</p>}
@@ -839,7 +870,10 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
             </div>
           </>}
         </form>}
+          </div>
         {cuotaPago && !modoMercadoPago && !ambienteCheckout && errorCheckout && <p className="form-error" role="alert">{errorCheckout}</p>}
+          <div className="panel-cobro-pie"><button className="refresh-list" disabled={ocupado} type="button" onClick={() => setCuotaPago(null)}>Cerrar cobro</button></div>
+        </section>}
         <section className="client-card no-print"><h2>Historial de pagos</h2>
           {detalle.pagos.length===0?<p className="muted">No hay comprobantes registrados.</p>:detalle.pagos.map(p=><div key={p.id} className="client-row"><div><strong>{moneda(p.monto)} · {p.medio}</strong><small>{p.fechaPago.slice(0,10)} · Cuota {p.cuota.numeroCuota} · {p.agencia.nombre}</small></div><button className="refresh-list" onClick={()=>setRecibo(p)}>Ver comprobante</button></div>)}
         </section>

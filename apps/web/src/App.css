@@ -721,6 +721,18 @@ input:focus-visible,select:focus-visible,button:focus-visible { outline:3px soli
 .pago-form { display:grid; gap:10px; margin-top:16px; }
 .pago-form input,.pago-form select { padding:10px; border:1px solid #aebfb6; border-radius:8px; color:inherit; background:transparent; }
 .pago-acciones { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.panel-cobro { margin-block:20px; scroll-margin-top:24px; }
+.panel-cobro-encabezado { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:start; gap:16px 24px; }
+.panel-cobro-encabezado h2, .panel-cobro-encabezado p { margin:0; }
+.panel-cobro-saldos { display:flex; flex-wrap:wrap; gap:10px 24px; margin:0; padding:10px 14px; background:var(--brand-pale); border-radius:10px; }
+.panel-cobro-saldos dt { font-size:.82rem; color:var(--brand-muted); }
+.panel-cobro-saldos dd { font-weight:720; margin:3px 0 0; }
+.panel-cobro-canales { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+.panel-cobro-canales [aria-pressed="true"], .panel-cobro-canales [aria-pressed="true"]:hover { background:var(--brand-forest); color:#fff; border-color:var(--brand-forest); }
+.panel-cobro .pago-form h3, .panel-cobro .pago-form p { margin:0; }
+.panel-cobro .submit { width:auto; margin-top:0; }
+.pago-enlace { text-decoration:none; }
+.panel-cobro-pie { display:flex; justify-content:flex-end; margin-top:16px; padding-top:12px; border-top:1px solid var(--brand-line); }
 .recibo-datos { display:grid; grid-template-columns:minmax(110px,1fr) minmax(0,2fr); gap:14px; padding:20px; }
 .recibo-datos dt { color:#4b6357; }
 .recibo-datos dd { margin:0; overflow-wrap:anywhere; }
