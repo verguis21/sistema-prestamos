@@ -222,6 +222,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
+  const [mostrarEnlace, setMostrarEnlace] = useState(false)
   const consultarAlRegresar = useRef(false)
   const alta = `/api/prestamos/${prestamoId}/mercado-pago/ordenes`
   const consulta = `/api/prestamos/${prestamoId}/cuotas/${cuotaId}/mercado-pago`
@@ -243,7 +244,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
   async function enviar(e: FormEvent) {
     e.preventDefault()
     if (ocupado) return
-    setOcupado(true); setError(''); setAviso('')
+    setOcupado(true); setError(''); setAviso(''); setMostrarEnlace(false)
     try {
       setOrden(await peticion<OrdenMercadoPago>(alta, {
         method: 'POST', body: JSON.stringify({ cuotaId, monto: orden?.monto ?? monto, medio: orden?.medio ?? medio }),
@@ -274,6 +275,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       setOrden(actual)
       if (actual.estado === 'RECHAZADO') {
         consultarAlRegresar.current = false
+        setMostrarEnlace(false)
         setMonto(actual.monto)
         setMedio(actual.medio)
         setOrden(null)
@@ -282,6 +284,18 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       if (actual.pagoId) await mostrarComprobante(actual.pagoId)
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo cerrar el enlace.') }
     finally { setOcupado(false) }
+  }
+
+  async function copiarEnlaceCliente() {
+    if (orden?.estado !== 'PENDIENTE' || !orden.url) return
+    try {
+      await navigator.clipboard.writeText(orden.url)
+      setMostrarEnlace(false)
+      setAviso('Enlace copiado. Envíalo al cliente para que lo abra desde su propio celular.')
+    } catch {
+      setMostrarEnlace(true)
+      setAviso('Selecciona y copia el enlace para enviárselo al cliente.')
+    }
   }
 
   useEffect(() => {
@@ -339,7 +353,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       <p className="muted">Si el cliente quiere usar otro medio, cierra este enlace aquí y genera uno nuevo.</p>}
     {orden?.motivo && motivos[orden.motivo] && <p>{motivos[orden.motivo]}</p>}
     {modo === 'produccion' && (orden?.medio ?? medio) === 'YAPE' && (!orden || orden.estado === 'PENDIENTE') &&
-      <p className="pago-guia-yape">En Mercado Pago, usa el celular asociado a tu Yape y completa la aprobación que solicite la pantalla. <a href="https://www.yape.com.pe/preguntas-frecuentes/compras-por-internet/como-apruebo-una-compra-por-internet-con-yape" target="_blank" rel="noopener noreferrer">Cómo aprobar la compra ↗</a></p>}
+      <p className="pago-guia-yape">Envía el enlace al cliente para que lo abra desde su celular. En Mercado Pago puede elegir «Sin cuenta de Mercado Pago» y completar la aprobación con su Yape. <a href="https://www.yape.com.pe/preguntas-frecuentes/compras-por-internet/como-apruebo-una-compra-por-internet-con-yape" target="_blank" rel="noopener noreferrer">Cómo aprobar la compra ↗</a></p>}
     {aviso && <p role="status">{aviso}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="pago-acciones">
@@ -348,6 +362,8 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       {!orden && <button type="button" className="refresh-list" disabled={ocupado || Number(monto) <= 0 || Number(monto) > saldo} onClick={() => void verificarImporte()}>Verificar importe</button>}
       {orden?.estado === 'PENDIENTE' && orden.url && <a className="submit pago-enlace" href={orden.url} target="_blank" rel="noopener noreferrer"
         onClick={() => { consultarAlRegresar.current = true }}>{orden.medio === 'YAPE' ? 'Continuar con Yape ↗' : 'Continuar con tarjeta ↗'}</a>}
+      {orden?.estado === 'PENDIENTE' && orden.url &&
+        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void copiarEnlaceCliente()}>Copiar enlace para el cliente</button>}
       <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>
         {orden?.estado === 'APLICADO' ? 'Ver comprobante' : 'Consultar estado'}
       </button>
@@ -358,6 +374,10 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       {orden?.estado === 'APLICADO' && saldo > 0 &&
         <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro pago</button>}
     </div>
+    {mostrarEnlace && orden?.estado === 'PENDIENTE' && orden.url && <>
+      <label htmlFor="mercado-orden-enlace">Enlace para el cliente</label>
+      <input id="mercado-orden-enlace" readOnly value={orden.url} onFocus={e => e.currentTarget.select()} />
+    </>}
   </form>
 }
 
