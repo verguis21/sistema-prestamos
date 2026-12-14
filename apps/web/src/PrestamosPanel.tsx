@@ -1,6 +1,7 @@
 import { API_BASE, DEMO_EXPOSICION_LOCAL } from './api'
 import { datosPrestamista, nombreComercial } from './marca'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
 
 type Trabajador = { agencia: { nombre: string } }
 type TipoDocumento = 'DNI' | 'RUC10' | 'RUC20'
@@ -353,7 +354,13 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       <p className="muted">Si el cliente quiere usar otro medio, cierra este enlace aquí y genera uno nuevo.</p>}
     {orden?.motivo && motivos[orden.motivo] && <p>{motivos[orden.motivo]}</p>}
     {modo === 'produccion' && (orden?.medio ?? medio) === 'YAPE' && (!orden || orden.estado === 'PENDIENTE') &&
-      <p className="pago-guia-yape">Envía el enlace al cliente para que lo abra desde su celular. En Mercado Pago puede elegir «Sin cuenta de Mercado Pago» y completar la aprobación con su Yape. <a href="https://www.yape.com.pe/preguntas-frecuentes/compras-por-internet/como-apruebo-una-compra-por-internet-con-yape" target="_blank" rel="noopener noreferrer">Cómo aprobar la compra ↗</a></p>}
+      <p className="pago-guia-yape">El cliente puede abrir el enlace desde su celular como invitado. Si Mercado Pago pide un correo, usa el del comprador. Para autorizar en Yape, usa el celular registrado en Yape y el código generado en la app. <a href="https://www.yape.com.pe/preguntas-frecuentes/compras-por-internet/como-apruebo-una-compra-por-internet-con-yape" target="_blank" rel="noopener noreferrer">Cómo aprobar la compra ↗</a></p>}
+    {modo === 'produccion' && orden?.medio === 'YAPE' && orden.estado === 'PENDIENTE' && orden.url &&
+      <details className="pago-qr">
+        <summary>Mostrar QR para pagar con Yape</summary>
+        <p>Escanea con la cámara del celular para abrir este cobro en Mercado Pago por {moneda(orden.monto)}.</p>
+        <QRCodeSVG value={orden.url} size={220} marginSize={4} role="img" title="Enlace de cobro de Mercado Pago para Yape" />
+      </details>}
     {aviso && <p role="status">{aviso}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="pago-acciones">
@@ -1005,6 +1012,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           <MediosPago grupo="pago-medio" opciones={['EFECTIVO', 'YAPE', 'TRANSFERENCIA']} medio={medioPago}
             ocupado={ocupado} cambiar={opcion => { setMedioPago(opcion); clavePago.current = crypto.randomUUID() }} />
           {medioPago!=='EFECTIVO'&&<><label htmlFor="pago-ref">Número de operación</label><input id="pago-ref" value={referencia} maxLength={100} onChange={e=>{setReferencia(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/></>}
+          {medioPago === 'TRANSFERENCIA' && <p className="muted">Confirma el abono en la cuenta receptora antes de registrar el número de operación bancaria.</p>}
           <p className="muted">Se aplica primero al capital de la cuota, luego al interés y finalmente a la mora. Sucursal receptora: {trabajador.agencia.nombre}.</p>
           {errorPago&&<p className="form-error" role="alert">{errorPago}</p>}
           <div className="pago-acciones"><button className="submit" disabled={ocupado} type="submit">Registrar pago recibido</button></div>

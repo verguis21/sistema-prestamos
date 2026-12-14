@@ -7,6 +7,7 @@ import clientesRouter from "./modules/clientes/clientes.routes.js";
 import empresasRouter from "./modules/clientes/empresas.routes.js";
 import prestamosRouter, { webhookMercadoPago, webhookProntoPaga } from "./modules/prestamos/prestamos.routes.js";
 import gerenciaRouter from "./modules/gerencia/gerencia.routes.js";
+import cajasRouter from "./modules/cajas/cajas.routes.js";
 import { validateTokenConfig } from "./lib/tokens.js";
 
 validateTokenConfig();
@@ -40,6 +41,7 @@ app.use("/api/prestamos", prestamosRouter);
 app.post("/api/webhooks/prontopaga", webhookProntoPaga);
 app.post("/api/webhooks/mercado-pago", webhookMercadoPago);
 app.use("/api/gerencia", gerenciaRouter);
+app.use("/api/cajas", cajasRouter);
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error("Error de la API:", error);

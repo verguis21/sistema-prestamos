@@ -20,6 +20,15 @@ async function login(ciudad:string){return (await req('/api/auth/login',undefine
 const trujillo=await login('trujillo');
 const piura=await login('piura');
 const gerente=await login('gerente');
+await req('/api/cajas',gerente,undefined,403);
+for (const asesor of [trujillo, piura]) {
+  const estado = await req('/api/cajas', asesor);
+  if (estado.abierta) await req(`/api/cajas/${estado.abierta.id}/cerrar`, asesor, { efectivoContado: '0.00' });
+}
+const abrir = await req('/api/cajas/abrir', trujillo, { montoApertura: '10.00' }, 201);
+await req('/api/cajas/abrir', trujillo, { montoApertura: '10.00' }, 409);
+assert.equal((await req('/api/cajas', piura)).abierta, null);
+await req(`/api/cajas/${abrir.id}/cerrar`, piura, { efectivoContado: '10.00' }, 409);
 const lista=await req('/api/prestamos',trujillo);
 assert.ok(lista.prestamos.length>0);
 assert.ok(lista.prestamos.every((p:any)=>p.agencia.nombre==='Trujillo'&&['MOROSO','VIGENTE'].includes(p.estadoCalculado)));
@@ -65,11 +74,16 @@ const cuota=anterior.cuotas[0];
 const h=createHash('sha256').update('integracion-demo:'+id).digest('hex');
 const clave=h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
 const datos={cuotaId:cuota.id,claveOperacion:clave,monto:'1.00',medio:'YAPE',referencia:'PRUEBA-DEMO-001'};
+await req('/api/prestamos/'+id+'/pagos',piura,{ ...datos, claveOperacion: crypto.randomUUID() },409);
+const cajaPiura = await req('/api/cajas/abrir', piura, { montoApertura: '10.00' }, 201);
 const [r,repetido]=await Promise.all([
   req('/api/prestamos/'+id+'/pagos',piura,datos,201),
   req('/api/prestamos/'+id+'/pagos',piura,datos,201)
 ]);
 assert.equal(r.pago.id,repetido.pago.id);
+await req(`/api/cajas/${cajaPiura.id}/cerrar`, piura, { efectivoContado: '10.00' });
+assert.equal((await req('/api/cajas', piura)).ultimaCerrada.diferencia, '0.00');
+assert.equal((await req('/api/prestamos/'+id+'/pagos',piura,datos,201)).pago.id,r.pago.id);
 const posterior=(await req('/api/prestamos/'+id,piura)).prestamo;
 assert.equal(posterior.pagos.filter((p:any)=>p.id===r.pago.id).length,1);
 assert.equal(posterior.pagos.find((p:any)=>p.id===r.pago.id).agencia.nombre,'Piura');
@@ -101,6 +115,9 @@ assert.equal(pagada.cuotas[0].saldoCuotaCentimos,0);
 assert.ok(pagada.pagos.some((p:any)=>p.medio==='EFECTIVO'));
 assert.ok(pagada.pagos.some((p:any)=>p.medio==='TRANSFERENCIA'));
 const resumen=await req('/api/gerencia/resumen',gerente);
+assert.ok(resumen.sucursales.find((s: any) => s.nombre === 'Trujillo').clientesPorEstado.EXTRAJUDICIAL > 0);
+assert.ok(resumen.sucursales.reduce((total: number, s: any) => total + s.clientes, 0) >= resumen.clientesUnicos);
+await req(`/api/cajas/${abrir.id}/cerrar`, trujillo, { efectivoContado: '11.00' });
 assert.ok(Number(resumen.pagosRecibidos)>0);
 assert.ok(resumen.pagosPorAgencia.some((p:any)=>p.agencia==='Piura'&&Number(p.monto)>=1));
 await req('/api/gerencia/resumen',piura,undefined,403);

@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import './App.css'
 import PrestamosPanel from './PrestamosPanel'
 import GerenciaPanel from './GerenciaPanel'
+import CajaPanel from './CajaPanel'
 import EmpresaPanel from './EmpresaPanel'
 import ilustracionCreditos from './assets/ilustracion-creditos.svg'
 
@@ -78,7 +79,7 @@ function App() {
   const [mostrarPassword, setMostrarPassword] = useState(false)
   const [trabajador, setTrabajador] = useState<Trabajador | null>(null)
   const [token, setToken] = useState('')
-  const [vista, setVista] = useState<'inicio' | 'clientes' | 'prestamos' | 'nuevo-prestamo' | 'gerencia'>('prestamos')
+  const [vista, setVista] = useState<'inicio' | 'clientes' | 'prestamos' | 'nuevo-prestamo' | 'gerencia' | 'caja'>('prestamos')
   const [clienteParaPrestamo, setClienteParaPrestamo] = useState<Cliente | null>(null)
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState('')
@@ -131,12 +132,13 @@ function App() {
               <button type="button" className={vista === 'inicio' ? 'active' : ''} onClick={() => setVista('inicio')}><NavigationSymbol name="inicio" /> Inicio</button>
               <button type="button" className={vista === 'clientes' ? 'active' : ''} onClick={() => setVista('clientes')}><NavigationSymbol name="clientes" /> Clientes</button>
               <button type="button" className={vista === 'prestamos' || vista === 'nuevo-prestamo' ? 'active' : ''} onClick={() => { setClienteParaPrestamo(null); setVista('prestamos') }}><NavigationSymbol name="prestamos" /> Préstamos</button>
+              <button type="button" className={vista === 'caja' ? 'active' : ''} onClick={() => setVista('caja')}>Mi caja</button>
             </>}
           </nav>
           <button className="logout" onClick={() => { setTrabajador(null); setToken(''); setClienteParaPrestamo(null); setVista('inicio'); setCorreo(''); setPassword(''); setError('') }}>Salir de la cuenta</button>
         </aside>
         <section className="dashboard view-enter">
-          {esGerente ? <GerenciaPanel token={token} /> : vista === 'clientes' ? <ClientesPanel token={token} trabajador={trabajador} onNuevoPrestamo={cliente => { setClienteParaPrestamo(cliente); setVista('nuevo-prestamo') }} /> : vista === 'prestamos' || vista === 'nuevo-prestamo' ? <PrestamosPanel key={vista} token={token} trabajador={trabajador} clienteInicial={clienteParaPrestamo} iniciarNuevo={vista === 'nuevo-prestamo'} /> : <>
+          {esGerente ? <GerenciaPanel token={token} /> : vista === 'caja' ? <CajaPanel token={token} agencia={trabajador.agencia.nombre} /> : vista === 'clientes' ? <ClientesPanel token={token} trabajador={trabajador} onNuevoPrestamo={cliente => { setClienteParaPrestamo(cliente); setVista('nuevo-prestamo') }} /> : vista === 'prestamos' || vista === 'nuevo-prestamo' ? <PrestamosPanel key={vista} token={token} trabajador={trabajador} clienteInicial={clienteParaPrestamo} iniciarNuevo={vista === 'nuevo-prestamo'} /> : <>
           <div className="home-view">
             <section className="home-hero" aria-labelledby="home-title">
               <div className="home-hero-copy">

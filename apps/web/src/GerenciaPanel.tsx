@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 
 type Estado = { VIGENTE: number; MOROSO: number; EXTRAJUDICIAL: number; LIQUIDADO: number }
 type ClienteEstado = { VIGENTE: number; MOROSO: number; EXTRAJUDICIAL: number; SIN_DEUDA: number; SIN_PRESTAMOS: number }
+type Sucursal = { id: string; nombre: string; clientes: number; clientesPorEstado: ClienteEstado; capitalOtorgado: string; capitalPendiente: string; pagosRecibidos: string }
 type Resumen = {
   fechaCorte: string
   clientesUnicos: number
@@ -23,6 +24,7 @@ type Resumen = {
   moraCobrada:string
   moraPorCobrar:string
   pagosPorAgencia:{agencia:string;monto:string}[]
+  sucursales?: Sucursal[]
   beneficioNeto: null
   reglaExtrajudicial: string
   nota: string
@@ -93,10 +95,28 @@ export default function GerenciaPanel({ token }: { token: string }) {
         <Metrica principal tono="alerta" etiqueta="Cuotas vencidas por cobrar" cifra={dinero(resumen.importeCuotasVencidas)} aclaracion={`${entero(resumen.cuotasVencidas)} cuotas vencidas · capital e intereses`} />
         <Metrica principal tono="critico" etiqueta="Capital en judicial" cifra={dinero(resumen.capitalPrestamosExtrajudiciales)} aclaracion="Capital pendiente vinculado a cartera judicial" />
         <Metrica etiqueta="Capital con atraso" cifra={dinero(resumen.capitalPrestamosMorosos)} aclaracion="Capital pendiente de créditos con cuotas vencidas" tono="alerta" />
-        <Metrica etiqueta="Préstamos activos" cifra={entero(resumen.prestamosPorEstado.VIGENTE + resumen.prestamosPorEstado.MOROSO + resumen.prestamosPorEstado.EXTRAJUDICIAL)} aclaracion={`${entero(resumen.prestamosRegistrados)} registrados en total`} />
+        <Metrica etiqueta="Clientes únicos" cifra={entero(resumen.clientesUnicos)} aclaracion="Clientes registrados en toda la financiera" />
         <Metrica etiqueta="Clientes morosos" cifra={entero(resumen.clientesPorEstado.MOROSO)} aclaracion="Con cuotas vencidas sin pagar" tono="alerta" />
         <Metrica etiqueta="Clientes judiciales" cifra={entero(resumen.clientesPorEstado.EXTRAJUDICIAL)} aclaracion="Judicial a los 360 días" tono="critico" />
       </div>
+      {resumen.sucursales && <section className="gerencia-pending gerencia-sucursales" aria-labelledby="gerencia-sucursales">
+        <h2 id="gerencia-sucursales">Cartera por sucursal</h2>
+        <p className="muted">El estado se calcula con los préstamos de cada sucursal. Un mismo cliente puede figurar en varias sucursales.</p>
+        <div className="gerencia-tabla-scroll" tabIndex={0} role="region" aria-labelledby="gerencia-sucursales">
+          <table className="gerencia-tabla" aria-labelledby="gerencia-sucursales">
+            <thead><tr><th scope="col">Sucursal</th><th scope="col">Clientes</th><th scope="col">Vigentes</th><th scope="col">Morosos</th><th scope="col">Judiciales</th><th scope="col">Capital desembolsado</th><th scope="col">Capital pendiente</th><th scope="col">Cobros recibidos</th></tr></thead>
+            <tbody>{resumen.sucursales.map(sucursal => <tr key={sucursal.id}>
+              <th scope="row">{sucursal.nombre}</th>
+              <td>{entero(sucursal.clientes)}</td><td>{entero(sucursal.clientesPorEstado.VIGENTE)}</td>
+              <td>{entero(sucursal.clientesPorEstado.MOROSO)}</td><td>{entero(sucursal.clientesPorEstado.EXTRAJUDICIAL)}</td>
+              <td>{dinero(sucursal.capitalOtorgado)}</td><td>{dinero(sucursal.capitalPendiente)}</td><td>{dinero(sucursal.pagosRecibidos)}</td>
+            </tr>)}</tbody>
+            <tfoot><tr><th scope="row">Total general</th><td>{entero(resumen.clientesUnicos)}</td><td>{entero(resumen.clientesPorEstado.VIGENTE)}</td>
+              <td>{entero(resumen.clientesPorEstado.MOROSO)}</td><td>{entero(resumen.clientesPorEstado.EXTRAJUDICIAL)}</td>
+              <td>{dinero(resumen.capitalOtorgadoHistorico)}</td><td>{dinero(resumen.capitalPendienteProgramado)}</td><td>{dinero(resumen.pagosRecibidos)}</td></tr></tfoot>
+          </table>
+        </div>
+      </section>}
       <div className="gerencia-bottom-grid">
         <section className="gerencia-pending">
           <h2>Situación de la cartera</h2>
@@ -117,8 +137,9 @@ export default function GerenciaPanel({ token }: { token: string }) {
           <div className="finance-detail"><span>Intereses cobrados</span><strong>{dinero(resumen.interesesCobrados)}</strong></div>
           <div className="finance-detail"><span>Mora cobrada</span><strong>{dinero(resumen.moraCobrada)}</strong></div>
           <div className="finance-detail"><span>Mora pendiente</span><strong>{dinero(resumen.moraPorCobrar)}</strong></div>
-          <h3>Cobros por sucursal receptora</h3>
-          {resumen.pagosPorAgencia.map(a=><div key={a.agencia} className="finance-detail"><span>{a.agencia}</span><strong>{dinero(a.monto)}</strong></div>)}
+          {!resumen.sucursales && <><h3>Cobros por sucursal receptora</h3>
+            {resumen.pagosPorAgencia.map(a => <div key={a.agencia} className="finance-detail"><span>{a.agencia}</span><strong>{dinero(a.monto)}</strong></div>)}
+          </>}
           <p className="muted metric-footnote">Los intereses programados no representan ganancias cobradas. La utilidad neta requiere también registrar los gastos.</p>
         </section>
       </div>

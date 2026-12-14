@@ -7,6 +7,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { prisma } from '../../lib/prisma.js';
 import { requireAuth } from '../../middleware/require-auth.js';
 import { requireRole } from '../../middleware/require-role.js';
+import { bloquearCaja, cajaAbierta } from '../cajas/cajas.routes.js';
 import { centimosDeMonto, convertirFecha, dinero, generarCronograma, MAX_CUOTAS_TECNICO } from './calculo.js';
 
 import { calcularPago, clasificarCartera, saldoCuota, saldoPrestamo, iso, visibleEnCartera } from './cobranzas.js';
@@ -174,6 +175,9 @@ router.post('/', async (req, res, next) => {
     const trabajador = res.locals.trabajador as { id: string; agencia: { id: string } };
     // Comprobación y creación dentro de la misma operación transaccional.
     const registrado = await prisma.$transaction(async tx => {
+      await bloquearCaja(tx, trabajador.id);
+      const caja = await cajaAbierta(tx, trabajador);
+      if (!caja) throw new ReglaNegocioError(409, 'Abre tu caja en la sucursal antes de desembolsar el préstamo.');
       // Las altas simultáneas del mismo deudor comparten este bloqueo.
       if (datos.tipoDocumentoOperacion === 'RUC20' && datos.empresaId) {
         await tx.$queryRaw`SELECT "id" FROM "Empresa" WHERE "id" = ${datos.empresaId} FOR UPDATE`;
@@ -187,6 +191,7 @@ router.post('/', async (req, res, next) => {
           clienteId: datos.clienteId,
           agenciaId: trabajador.agencia.id,
           trabajadorId: trabajador.id,
+          cajaId: caja.id,
           empresaId: datos.tipoDocumentoOperacion === 'RUC20' ? datos.empresaId : null,
           monto: dinero(datos.montoCentimos),
           plazoMeses: datos.plazoMeses,
@@ -407,9 +412,10 @@ type ReceptorPago = { id: string; agencia: { id: string } };
 
 async function registrarPagoCuota(id: string, d: {
   cuotaId: string; claveOperacion: string; medio: MedioPago; referencia?: string;
-}, monto: number, trabajador: ReceptorPago) {
+}, monto: number, trabajador: ReceptorPago, presencial = false) {
   const hoy=fechaPeru();
   return prisma.$transaction(async tx=>{
+      if (presencial) await bloquearCaja(tx, trabajador.id);
       // Serializar pagos del mismo préstamo, incluso desde otras sucursales.
       await tx.$queryRaw`SELECT "id" FROM "Prestamo" WHERE "id" = ${id} FOR UPDATE`;
       const existente=await tx.pago.findUnique({where:{claveOperacion:d.claveOperacion}});
@@ -419,6 +425,8 @@ async function registrarPagoCuota(id: string, d: {
           throw new ReglaNegocioError(409,'La clave de esta operación ya fue utilizada.');
         return existente;
       }
+      const caja = presencial ? await cajaAbierta(tx, trabajador) : null;
+      if (presencial && !caja) throw new ReglaNegocioError(409, 'Abre tu caja en la sucursal antes de registrar un pago presencial.');
       const p=await tx.prestamo.findUnique({where:{id},include:{cuotas:true}});
       if(!p) throw new ReglaNegocioError(404,'Préstamo no encontrado.');
       if(hoy<iso(p.fechaPrestamo) || (p.moraCalculadaHasta && hoy<iso(p.moraCalculadaHasta)))
@@ -440,7 +448,7 @@ async function registrarPagoCuota(id: string, d: {
       }});
       return tx.pago.create({data:{
         claveOperacion:d.claveOperacion,prestamoId:id,cuotaId:c.id,agenciaId:trabajador.agencia.id,
-        trabajadorId:trabajador.id,fechaPago:convertirFecha(hoy),medio:d.medio,referencia:d.referencia||null,
+        trabajadorId:trabajador.id,cajaId:caja?.id,fechaPago:convertirFecha(hoy),medio:d.medio,referencia:d.referencia||null,
         monto:dinero(monto),capital:dinero(r.capital),interes:dinero(r.interes),mora:dinero(r.mora),
         capitalPendiente:dinero(r.capitalPendiente),moraPendiente:dinero(r.moraPendiente)
       }});
@@ -458,7 +466,7 @@ router.post('/:id/pagos', async (req,res,next)=>{
   if (!Number.isSafeInteger(monto) || monto<=0) { res.status(400).json({message:'El pago debe ser mayor a cero.'}); return; }
   if (d.medio!=='EFECTIVO' && !d.referencia) { res.status(400).json({message:'Ingresa la referencia de la operación.'}); return; }
   try {
-    const pago=await registrarPagoCuota(id.data, d, monto, res.locals.trabajador);
+    const pago=await registrarPagoCuota(id.data, d, monto, res.locals.trabajador, true);
     res.status(201).json({pago, message:'Pago registrado correctamente.'});
   } catch (e) {
     // Otro préstamo puede reclamar la misma clave mientras este pago se procesa.
