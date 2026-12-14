@@ -220,6 +220,7 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
+  const consultarAlRegresar = useRef(false)
   const alta = `/api/prestamos/${prestamoId}/mercado-pago/ordenes`
   const consulta = `/api/prestamos/${prestamoId}/cuotas/${cuotaId}/mercado-pago`
   const motivos: Record<string, string> = {
@@ -258,6 +259,21 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo consultar Mercado Pago.') }
     finally { setOcupado(false) }
   }
+
+  useEffect(() => {
+    function revisarAlVolver() {
+      if (!consultarAlRegresar.current || document.visibilityState !== 'visible' || ocupado) return
+      consultarAlRegresar.current = false
+      void consultar()
+    }
+    window.addEventListener('focus', revisarAlVolver)
+    document.addEventListener('visibilitychange', revisarAlVolver)
+    return () => {
+      window.removeEventListener('focus', revisarAlVolver)
+      document.removeEventListener('visibilitychange', revisarAlVolver)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [consulta, ocupado])
 
   async function verificarImporte() {
     setOcupado(true); setError(''); setAviso('')
@@ -302,7 +318,8 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       {(!orden || (orden.estado === 'PENDIENTE' && !orden.url)) &&
         <button type="submit" className="refresh-list" disabled={ocupado}>{orden ? 'Recuperar enlace de la orden' : medio === 'YAPE' ? 'Generar enlace para Yape' : 'Generar enlace para tarjeta'}</button>}
       {!orden && <button type="button" className="refresh-list" disabled={ocupado || Number(monto) <= 0 || Number(monto) > saldo} onClick={() => void verificarImporte()}>Verificar importe</button>}
-      {orden?.estado === 'PENDIENTE' && orden.url && <a className="submit pago-enlace" href={orden.url} target="_blank" rel="noopener noreferrer">{orden.medio === 'YAPE' ? 'Continuar con Yape ↗' : 'Continuar con tarjeta ↗'}</a>}
+      {orden?.estado === 'PENDIENTE' && orden.url && <a className="submit pago-enlace" href={orden.url} target="_blank" rel="noopener noreferrer"
+        onClick={() => { consultarAlRegresar.current = true }}>{orden.medio === 'YAPE' ? 'Continuar con Yape ↗' : 'Continuar con tarjeta ↗'}</a>}
       <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>
         {orden?.estado === 'APLICADO' ? 'Ver comprobante' : 'Consultar estado'}
       </button>

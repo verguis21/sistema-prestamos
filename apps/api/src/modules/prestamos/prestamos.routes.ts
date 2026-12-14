@@ -757,6 +757,16 @@ router.get('/:id/cuotas/:cuotaId/mercado-pago', async (req, res, next) => {
       orderBy: { creadoEn: 'desc' },
     });
     if (!orden) { res.json(null); return; }
+    if (req.query.soloLectura === 'true') {
+      res.setHeader('Cache-Control', 'no-store');
+      const proveedor = orden.proveedorId ? await leerOrdenMercadoPago(config, orden.proveedorId) : null;
+      if (proveedor && proveedor.external_reference !== orden.id) {
+        throw new ReglaNegocioError(409, 'La orden devuelta no corresponde al préstamo.');
+      }
+      res.json({ estadoLocal: orden.estado, estadoProveedor: proveedor?.status ?? null,
+        motivoProveedor: proveedor?.status_detail ?? null });
+      return;
+    }
     const actual = orden.estado === 'PENDIENTE' && orden.proveedorId
       ? await conciliarOrden(orden, await leerOrdenMercadoPago(config, orden.proveedorId)) : orden;
     const pago = actual.estado === 'APLICADO' ? await prisma.pago.findUnique({ where: { claveOperacion: actual.id } }) : null;
