@@ -234,7 +234,7 @@ input:focus,select:focus { box-shadow:0 0 0 3px rgba(24,155,154,.12); }
 .client-source { display:inline-flex;align-items:center;font-size:11px;font-weight:750; }
 .estado-vigente,.estado-pagada,.estado-sin_deuda { color:#0c684d !important;background:#e5f6ee !important; }
 .estado-moroso,.estado-vencida { color:#9c4b17 !important;background:#fff0d9 !important; }
-.estado-extrajudicial { color:#ad324c !important;background:#ffe9ef !important; }
+:root { --judicial: #383b40; }
 .estado-liquidado,.estado-sin_prestamos { color:#47647d !important;background:#ebf1f8 !important; }
 .cuota-estado { line-height:1.45;display:inline-block;font-size:11px; }
 .schedule-note { padding:11px 13px;background:#eef6f7;border:1px solid #d6ebef;color:#425d73;border-radius:9px;font-size:12px;line-height:1.5; }
@@ -337,7 +337,7 @@ body { color:var(--ink); background:var(--canvas); }
 .estado-pendiente { background:#edf2ee; color:#5c6e60; }
 .estado-vencida,.estado-moroso { background:#fff0df; color:#935426; }
 .estado-pagada,.estado-vigente { background:#e1f2e5; color:#286b49; }
-.estado-extrajudicial { background:#fbe7e5; color:#9d3e42; }
+.client-source.estado-extrajudicial, .cuota-estado.estado-extrajudicial { background:var(--judicial); color:#fff; }
 .estado-liquidado,.estado-sin_deuda,.estado-sin_prestamos { background:#edf2ee; color:#50685a; }
 
 .intro-panel { background:linear-gradient(145deg,#264b40 4%,#3d7460 60%,#82aa8f 140%); }
@@ -364,11 +364,11 @@ body { color:var(--ink); background:var(--canvas); }
 .gerencia-stat.metric-primary { background:linear-gradient(152deg,#ffffff 0%,#f7fbf7 100%); min-height:166px; }
 .gerencia-stat.metric-primary::before { background:#89b99a; }
 .gerencia-stat.tone-alerta::before { background:#d3a76e; }
-.gerencia-stat.tone-critico::before { background:#ca8981; }
+.gerencia-stat.tone-critico::before { background:var(--judicial); }
 .gerencia-stat span { color:#607567; font-weight:610; font-size:12px; line-height:1.4; }
 .gerencia-stat strong { margin:15px 0 9px; font-size:clamp(21px,2.25vw,29px); color:#294e3c; letter-spacing:-.7px; }
 .gerencia-stat.tone-alerta strong { color:#8b5b32; }
-.gerencia-stat.tone-critico strong { color:#a14d4d; }
+.gerencia-stat.tone-critico strong { color:var(--judicial); }
 .gerencia-stat small { color:#809085; font-size:11px; }
 .gerencia-bottom-grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:22px; }
 .gerencia-pending { margin:0; padding:25px; }
@@ -380,7 +380,7 @@ body { color:var(--ink); background:var(--canvas); }
 .portfolio-rows strong,.finance-detail strong { color:#2e5041; font-size:15px; }
 .portfolio-label { display:flex; gap:10px; align-items:center; }
 .state-dot { width:9px; height:9px; border-radius:50%; background:#93ad9a; }
-.state-dot.ok { background:#63a57e; }.state-dot.warning { background:#d6a15c; }.state-dot.danger { background:#c7736d; }.state-dot.neutral { background:#aebdb1; }
+.state-dot.ok { background:#63a57e; }.state-dot.warning { background:#d6a15c; }.state-dot.danger { background:var(--judicial); }.state-dot.neutral { background:#aebdb1; }
 .finance-detail strong.unavailable { font-size:12px; color:#809588; font-weight:600; }
 .metric-footnote { margin-top:18px; font-size:12px!important; }
 .gerencia-disclaimer { margin-top:18px; }
@@ -728,6 +728,9 @@ input:focus-visible,select:focus-visible,button:focus-visible { outline:3px soli
 .loan-row.cartera-verde { border-left: 6px solid #21854a; background:#effaf3; }
 .loan-row.cartera-negro { border-left: 6px solid #181818; }
 .loan-row.cartera-neutro { border-left: 6px solid #8b9a91; }
+.loan-row:has(.estado-extrajudicial) { background:var(--judicial); border-left-color:#202226; color:#fff; }
+.loan-row:has(.estado-extrajudicial) small { color:#e1e4e8; }
+.loan-row .estado-extrajudicial { background:#202226; }
 .cuota-estado.cartera-negro,.cartera-negro .cuota-estado { background:#181818; color:#fff; }
 .pago-form { display:grid; gap:10px; margin-top:16px; }
 .pago-form input,.pago-form select { padding:10px; border:1px solid #aebfb6; border-radius:8px; color:inherit; background:transparent; }
