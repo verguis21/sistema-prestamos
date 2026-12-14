@@ -825,7 +825,8 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           <h2 id="contrato-partes">Primera. Identificación de las partes</h2>
           <dl className="recibo-datos">
             <dt>Prestamista</dt><dd>{datosPrestamista.razonSocial || nombreComercial}</dd>
-            <dt>RUC del prestamista</dt><dd>{datosPrestamista.ruc || '____________________'}</dd>
+            <dt>RUC del prestamista</dt><dd>{datosPrestamista.ruc}</dd>
+            <dt>Encargado del prestamista</dt><dd>{datosPrestamista.encargado} · DNI {datosPrestamista.dniEncargado}</dd>
             <dt>Domicilio del prestamista</dt><dd>{datosPrestamista.domicilio || '____________________'}</dd>
             <dt>Prestatario</dt><dd>{prestatario} · {documentoPrestatario}</dd>
             <dt>{detalle.empresa ? 'Solicitante y representante registrado' : 'Solicitante'}</dt><dd>{persona} · {documentoPersonal}</dd>
@@ -854,7 +855,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           <p>Las partes dejan constancia de las condiciones descritas y del cronograma adjunto. Lugar de firma ____________________. Fecha {fechaContrato}.</p>
         </section>
         <div className="contrato-firmas">
-          <p>Firma del prestamista<br />{datosPrestamista.razonSocial || nombreComercial}</p>
+          <p>Firma del prestamista<br />{datosPrestamista.razonSocial || nombreComercial}<br />{datosPrestamista.encargado}<br />DNI {datosPrestamista.dniEncargado}</p>
           <p>{detalle.empresa ? 'Firma del representante' : 'Firma del prestatario'}<br />{persona}</p>
         </div>
         <section aria-labelledby="contrato-cuotas">
