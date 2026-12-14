@@ -746,18 +746,19 @@ router.post('/:id/mercado-pago/ordenes', async (req, res, next) => {
   }
 });
 
-router.get('/:id/cuotas/:cuotaId/mercado-pago', async (req, res, next) => {
+router.get(['/:id/cuotas/:cuotaId/mercado-pago', '/:id/cuotas/:cuotaId/mercado-pago/estado-proveedor'], async (req, res, next) => {
   const config = configMercadoPagoOrders();
   if (!config) { res.sendStatus(404); return; }
-  const { id, cuotaId } = req.params;
-  if (!z.uuid().safeParse(id).success || !z.uuid().safeParse(cuotaId).success) { res.sendStatus(400); return; }
+  const parametros = z.object({ id: z.uuid(), cuotaId: z.uuid() }).safeParse(req.params);
+  if (!parametros.success) { res.sendStatus(400); return; }
+  const { id, cuotaId } = parametros.data;
   try {
     const orden = await prisma.ordenMercadoPago.findFirst({
       where: { prestamoId: id, cuotaId, trabajadorId: res.locals.trabajador.id, modo: config.modo },
       orderBy: { creadoEn: 'desc' },
     });
     if (!orden) { res.json(null); return; }
-    if (req.query.soloLectura === 'true') {
+    if (req.path.endsWith('/estado-proveedor')) {
       res.setHeader('Cache-Control', 'no-store');
       const proveedor = orden.proveedorId ? await leerOrdenMercadoPago(config, orden.proveedorId) : null;
       if (proveedor && proveedor.external_reference !== orden.id) {
