@@ -7,18 +7,18 @@ test('TEA 30 % equivalente a 30/360 y cuota de 12 meses', () => {
   const c = generarCronograma(100_000, 12, '2026-10-16');
   assert.equal(c.cuotaFija, '95.79');
   assert.equal(c.cuotas.length, 12);
-  assert.equal(c.cuotas[0].fechaVencimiento, '2026-11-15');
-  assert.equal(c.cuotas[1].fechaVencimiento, '2026-12-15');
+  assert.equal(c.cuotas[0].fechaVencimiento, '2026-11-14');
+  assert.equal(c.cuotas[1].fechaVencimiento, '2026-12-14');
   assert.equal(c.cuotas[11].saldoRestante, '0.00');
   assert.equal(c.cuotas.reduce((sum, f) => sum + Math.round(Number(f.capital) * 100), 0), 100_000);
   assert.equal(c.cuotas.reduce((sum, f) => sum + Math.round(Number(f.montoCuota) * 100), 0), Math.round(Number(c.montoTotal) * 100));
 });
 
-test('Vencimientos exactamente cada 30 días, incluso tras febrero', () => {
+test('El inicio cuenta como día 1 y los vencimientos se separan 30 días, incluso tras febrero', () => {
   const c = generarCronograma(500_00, 5, '2028-01-31');
   for (let i=0;i<c.cuotas.length;i++) {
     const d = convertirFecha(c.cuotas[i].fechaVencimiento);
-    assert.equal((d.getTime()-convertirFecha('2028-01-31').getTime())/86400000, (i+1)*30);
+    assert.equal((d.getTime()-convertirFecha('2028-01-31').getTime())/86400000, (i+1)*30 - 1);
   }
 });
 

@@ -46,7 +46,7 @@ test('admite valores sobre los antiguos cupos y fechas pasadas/futuras',()=>{
  const n=centimosDeMonto('75000.00');
  assert.equal(n,7500000);
  assert.equal(generarCronograma(n,72,'2020-01-01').cuotas.length,72);
- assert.equal(generarCronograma(n,1,'2030-01-01').cuotas[0].fechaVencimiento,'2030-01-31');
+ assert.equal(generarCronograma(n,1,'2030-01-01').cuotas[0].fechaVencimiento,'2030-01-30');
 });
 test('mora de último vencimiento se reanuda cada 30 días',()=>{
  const p={estado:'ACTIVO' as const,cuotas:[cuota('a','2026-12-01')]};

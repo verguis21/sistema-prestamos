@@ -86,7 +86,8 @@ export function generarCronograma(montoCentimos: number, plazoMeses: number, fec
     sumaCuotas += totalCuota;
 
     const vencimiento = new Date(fechaBase.getTime());
-    vencimiento.setUTCDate(vencimiento.getUTCDate() + DIAS_PERIODO * n);
+    // El desembolso cuenta como día 1 del primer periodo.
+    vencimiento.setUTCDate(vencimiento.getUTCDate() + DIAS_PERIODO * n - 1);
     cuotas.push({
       numeroCuota: n,
       fechaVencimiento: vencimiento.toISOString().slice(0, 10),
