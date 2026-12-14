@@ -754,7 +754,6 @@ input:focus-visible,select:focus-visible,button:focus-visible { outline:3px soli
   .contrato-page > p, .contrato-firmas { font-size:10pt; }
   .contrato-firmas { margin-top:34px; margin-bottom:18px; }
 }
-.prestamos-view .clients-grid[hidden] { display:none !important; }
 .prestamos-view > .loan-list-card { margin-top:20px; }
 .loan-search-form { grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr); }
 .loan-search-form label:nth-of-type(3) { grid-column:3;grid-row:1; }
@@ -763,4 +762,42 @@ input:focus-visible,select:focus-visible,button:focus-visible { outline:3px soli
 @media(max-width:680px) {
  .loan-search-form { grid-template-columns:minmax(0,1fr); }
  .loan-search-form label,.loan-search-form input,.loan-search-form select,.loan-search-form button { grid-column:1!important;grid-row:auto!important; }
+}
+.prestamos-cabecera { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; }
+.prestamos-cabecera h1 { margin:6px 0 0; }
+.prestamos-cabecera .submit { width:auto; gap:20px; margin:0; }
+.prestamo-nuevo-view { max-width:920px; margin-inline:auto; }
+.prestamo-nuevo-view .prestamo-solicitud { margin-top:20px; }
+.prestamo-solicitud .document-form { margin-top:0; }
+.prestamo-condiciones { display:grid; gap:14px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.prestamo-condiciones > div { display:grid; gap:6px; align-content:start; min-width:0; }
+.cartera-lista .loan-row { display:grid; grid-template-columns:minmax(0,2fr) minmax(110px,1fr) minmax(115px,1fr) auto; align-items:center; gap:10px 16px; border-left-width:3px; padding:11px 13px; }
+.cartera-cliente { min-width:0; overflow-wrap:anywhere; }
+.cartera-lista .loan-row small { margin-top:3px; }
+.cartera-saldo > small:first-child { margin-top:0; }
+.medios-pago { border:0; padding:0; margin:0; min-width:0; }
+.medios-pago legend { margin-bottom:8px; font-weight:650; }
+.medios-pago-opciones { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); }
+.medios-pago-opciones label { position:relative; cursor:pointer; }
+.medios-pago-opciones input { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
+.medio-pago-opcion { display:flex; align-items:center; gap:11px; min-height:65px; padding:10px; border:1px solid var(--brand-line); border-radius:10px; }
+.medio-pago-opcion strong, .medio-pago-opcion small { display:block; }
+.medio-pago-opcion small { color:var(--brand-muted); margin-top:3px; }
+.medios-pago-opciones input:checked + .medio-pago-opcion { border-color:var(--brand-forest); background:var(--brand-pale); box-shadow:inset 0 0 0 1px var(--brand-forest); }
+.medios-pago-opciones input:focus-visible + .medio-pago-opcion { outline:2px solid var(--brand-forest); outline-offset:3px; }
+.medios-pago:disabled .medios-pago-opciones { opacity:.65; }
+.medio-pago-icono { display:grid; place-items:center; flex:0 0 42px; height:38px; border-radius:8px; background:#e5efe7; color:#265940; font-size:.83rem; font-weight:740; }
+.medio-pago-yape { color:white; background:#672389; }
+.medio-pago-transferencia { color:#23526c; background:#e6eff7; font-size:1.2rem; }
+.medio-pago-tarjeta { background:#e6eff7; }
+.medio-pago-icono.medio-pago-tarjeta::before { content:''; width:22px; height:15px; border:1.5px solid #23526c; border-radius:3px; background:linear-gradient(to bottom,transparent 26%,#23526c 26% 42%,transparent 42%); }
+.pago-guia-yape { border-radius:8px; background:#f4ecf9; color:#552366; padding:10px 13px; }
+.pago-guia-yape a { color:inherit; }
+@media(max-width:740px) {
+ .cartera-lista .loan-row { grid-template-columns:minmax(0,1fr) auto; }
+ .cartera-lista .loan-row > button { justify-self:end; }
+}
+@media(max-width:520px) {
+ .prestamo-condiciones { grid-template-columns:minmax(0,1fr); }
+ .cartera-lista .loan-row > button { grid-column:1/-1; justify-self:stretch; }
 }

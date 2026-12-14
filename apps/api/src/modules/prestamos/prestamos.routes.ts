@@ -23,6 +23,32 @@ import { configMercadoPagoOrders, crearOrdenMercadoPago, ErrorMercadoPagoOrders,
 const router = Router();
 router.use(requireAuth, requireRole('ASESOR'));
 
+const detalleIncluido = {
+  cliente: { select: { nombres: true, apellidos: true, numeroDocumento: true, tipoDocumento: true } },
+  empresa: { select: { razonSocial: true, ruc: true } },
+  agencia: { select: { nombre: true } },
+  cuotas: { orderBy: { numeroCuota: 'asc' } },
+  pagos: {
+    orderBy: [{ fechaPago: 'desc' }, { creadoEn: 'desc' }],
+    include: { agencia: { select: { nombre: true } }, cuota: { select: { numeroCuota: true } },
+      trabajador: { select: { nombres: true, apellidos: true } } },
+  },
+} satisfies Prisma.PrestamoInclude;
+
+function detallePrestamo(prestamo: Prisma.PrestamoGetPayload<{ include: typeof detalleIncluido }>) {
+  const hoy = fechaPeru();
+  const estado = evaluarPrestamo(prestamo, hoy);
+  const saldo = saldoPrestamo(prestamo, hoy);
+  return { ...prestamo, ...estado, ...clasificarCartera(prestamo, hoy, estado.estadoCalculado), fechaCorte: hoy,
+    cuotas: prestamo.cuotas.map(c => {
+      const saldo = saldoCuota(c);
+      return { ...c, estadoVisible: estadoDeCuota(c, hoy), saldoCuotaCentimos: saldo.total,
+        saldoCapitalCentimos: saldo.capital, saldoInteresCentimos: saldo.interes };
+    }),
+    moraCentimos: saldo.mora, saldoTotalCentimos: saldo.total,
+  };
+}
+
 const identidadOperacion = z.object({
   clienteId: z.string().uuid(),
   tipoDocumentoOperacion: z.enum(['DNI', 'RUC10', 'RUC20']),
@@ -180,7 +206,7 @@ router.post('/', async (req, res, next) => {
             })),
           },
         },
-        select: { id: true },
+        include: detalleIncluido,
       });
       // La operación presencial asocia al cliente a esta agencia, sin duplicarlo.
       await tx.clienteAgencia.upsert({
@@ -188,9 +214,10 @@ router.post('/', async (req, res, next) => {
         create: { clienteId: datos.clienteId, agenciaId: trabajador.agencia.id, trabajadorId: trabajador.id },
         update: {},
       });
-      return nuevoPrestamo;
+      return detallePrestamo(nuevoPrestamo);
     });
-    res.status(201).json({ id: registrado.id, message: 'Préstamo y cronograma registrados correctamente.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({ id: registrado.id, prestamo: registrado, message: 'Préstamo y cronograma registrados correctamente.' });
   } catch (e) { responderError(res, next, e); }
 });
 
@@ -265,25 +292,10 @@ router.get('/:id', async (req, res, next) => {
     res.status(400).json({ message: 'Identificador de préstamo inválido.' }); return;
   }
   try {
-    const prestamo = await prisma.prestamo.findFirst({
-      where: { id },
-      include: {
-        cliente: { select: { nombres: true, apellidos: true, numeroDocumento: true, tipoDocumento: true } },
-        empresa: { select: { razonSocial: true, ruc: true } },
-        agencia: { select: { nombre: true } },
-        cuotas: { orderBy: { numeroCuota: 'asc' } },
-        pagos: { orderBy: [{fechaPago:'desc'},{creadoEn:'desc'}], include: { agencia:{select:{nombre:true}}, cuota:{select:{numeroCuota:true}}, trabajador:{select:{nombres:true,apellidos:true}} } },
-      },
-    });
+    const prestamo = await prisma.prestamo.findUnique({ where: { id }, include: detalleIncluido });
     if (!prestamo) { res.status(404).json({ message: 'Préstamo no encontrado.' }); return; }
     res.setHeader('Cache-Control', 'no-store');
-    const hoy = fechaPeru();
-    const estado = evaluarPrestamo(prestamo, hoy);
-    const saldo = saldoPrestamo(prestamo,hoy);
-    res.json({ prestamo: { ...prestamo, ...estado, ...clasificarCartera(prestamo,hoy,estado.estadoCalculado), fechaCorte:hoy,
-      cuotas: prestamo.cuotas.map(c => ({ ...c, estadoVisible: estadoDeCuota(c,hoy), saldoCuotaCentimos: saldoCuota(c).total,
-        saldoCapitalCentimos: saldoCuota(c).capital, saldoInteresCentimos: saldoCuota(c).interes })),
-      moraCentimos: saldo.mora, saldoTotalCentimos: saldo.total } });
+    res.json({ prestamo: detallePrestamo(prestamo) });
 
   } catch (e) { next(e); }
 });

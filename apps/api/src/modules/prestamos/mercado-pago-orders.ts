@@ -67,7 +67,7 @@ export async function consultarImporteMercadoPago(config: Config, monto: number)
   const activos = await mediosActivos(config);
   function disponibilidad(medio: MedioMercadoPago) {
     const { permitidos, minimo } = evaluarMedio(activos, monto, medio);
-    return { admiteImporte: permitidos.length > 0, minimo };
+    return { admiteImporte: permitidos.length > 0, minimo, metodos: [...new Set(permitidos.map(m => m.id))] };
   }
   return { TARJETA: disponibilidad('TARJETA'), YAPE: disponibilidad('YAPE') };
 }
@@ -87,6 +87,7 @@ export async function prepararOrdenMercadoPago(config: Config, id: string, monto
     !idsPermitidos.has(m.id)).map(m => m.id))];
   const total = (monto / 100).toFixed(2);
   const titulo = config.modo === 'prueba' ? 'Cuota de préstamo académica' : 'Pago de cuota de préstamo';
+  const tipoCheckout = (tipo: string) => tipo === 'digital_wallet' ? 'wallet' : tipo;
   return { ok: true, cuerpo: {
     type: 'online', processing_mode: 'manual', capture_mode: 'automatic_async',
     external_reference: id, total_amount: total, expiration_time: 'PT30M',
@@ -95,7 +96,8 @@ export async function prepararOrdenMercadoPago(config: Config, id: string, monto
       online: { success_url: config.retorno, pending_url: config.retorno, failure_url: config.retorno,
         auto_return: 'all', retries: { allowed: false } },
       payment_method: {
-        not_allowed_types: tiposExcluidos.map(tipo => tipo === 'digital_wallet' ? 'wallet' : tipo),
+        ...(medio === 'YAPE' ? { default_type: tipoCheckout(permitidos[0].payment_type_id) } : {}),
+        not_allowed_types: tiposExcluidos.map(tipoCheckout),
         not_allowed_ids: idsExcluidos },
     },
   } } as const;
@@ -150,7 +152,11 @@ export function resultadoOrden(orden: z.infer<typeof ordenApi>, monto: number, m
     return { estado: 'ACREDITADO', motivo, pagoId: pago.id } as const;
   }
   if (['refunded', 'charged_back'].includes(orden.status) || motivo === 'partially_refunded') return { estado: 'REVISION', motivo } as const;
-  if (['failed', 'canceled', 'expired'].includes(orden.status)) return { estado: 'RECHAZADO', motivo } as const;
+  if (orden.status === 'failed') {
+    const transaccion = orden.transactions?.payments?.find(p => p.status === 'failed');
+    return { estado: 'RECHAZADO', motivo: transaccion?.status_detail ?? motivo } as const;
+  }
+  if (['canceled', 'expired'].includes(orden.status)) return { estado: 'RECHAZADO', motivo } as const;
   return { estado: 'PENDIENTE', motivo } as const;
 }
 

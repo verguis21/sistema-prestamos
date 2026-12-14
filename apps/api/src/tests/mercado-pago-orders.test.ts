@@ -38,22 +38,26 @@ test('no prepara un cobro por debajo del mínimo ni habilita reintentos de check
   t.mock.method(globalThis, 'fetch', async () => Response.json([
     { id: 'visa', payment_type_id: 'credit_card', status: 'active', min_allowed_amount: 3 },
     { id: 'debvisa', payment_type_id: 'debit_card', status: 'active', min_allowed_amount: 3 },
-    { id: 'yape', payment_type_id: 'debit_card', status: 'active', min_allowed_amount: 1 },
+    { id: 'yape', payment_type_id: 'bank_transfer', status: 'active', min_allowed_amount: 1 },
+    { id: 'otro', payment_type_id: 'bank_transfer', status: 'active', min_allowed_amount: 1 },
   ]));
   assert.deepEqual(await consultarImporteMercadoPago(config, 100), {
-    TARJETA: { admiteImporte: false, minimo: 3 },
-    YAPE: { admiteImporte: true, minimo: 1 },
+    TARJETA: { admiteImporte: false, minimo: 3, metodos: [] },
+    YAPE: { admiteImporte: true, minimo: 1, metodos: ['yape'] },
   });
   assert.deepEqual(await prepararOrdenMercadoPago(config, referencia, 100, 'TARJETA'),
     { ok: false, mensaje: 'El mínimo informado por Mercado Pago para este medio es S/ 3.00.' });
   const permitido = await prepararOrdenMercadoPago(config, referencia, 500, 'TARJETA');
   assert.ok(permitido.ok);
+  assert.deepEqual((await consultarImporteMercadoPago(config, 500)).TARJETA.metodos, ['visa', 'debvisa']);
   assert.equal(permitido.cuerpo?.config.online.retries.allowed, false);
   assert.equal(permitido.cuerpo?.total_amount, '5.00');
-  assert.deepEqual(permitido.cuerpo.config.payment_method.not_allowed_ids, ['yape']);
+  assert.deepEqual(permitido.cuerpo.config.payment_method.not_allowed_types, ['bank_transfer']);
   const yape = await prepararOrdenMercadoPago(config, referencia, 100, 'YAPE');
   assert.ok(yape.ok);
-  assert.deepEqual(yape.cuerpo.config.payment_method.not_allowed_ids, ['debvisa']);
+  assert.deepEqual(yape.cuerpo.config.payment_method, {
+    default_type: 'bank_transfer', not_allowed_types: ['credit_card', 'debit_card'], not_allowed_ids: ['otro'],
+  });
 });
 
 test('reusa la clave de idempotencia y confirma solo el importe y medio de la orden', async t => {
@@ -67,6 +71,10 @@ test('reusa la clave de idempotencia y confirma solo el importe y medio de la or
   assert.equal(resultadoOrden(verificada, 500, 'TARJETA').estado, 'ACREDITADO');
   assert.equal(resultadoOrden(verificada, 500, 'YAPE').estado, 'REVISION');
   assert.throws(() => resultadoOrden(verificada, 100, 'TARJETA'));
+  const rechazada = { ...verificada, status: 'failed', status_detail: 'failed', transactions: { payments: [
+    { id: 'PAY001', status: 'failed', status_detail: 'card_disabled' },
+  ] } };
+  assert.deepEqual(resultadoOrden(rechazada, 500, 'TARJETA'), { estado: 'RECHAZADO', motivo: 'card_disabled' });
   respuesta = { ...orden, user_id: 'otro' };
   await assert.rejects(leerOrdenMercadoPago(config, id));
 });

@@ -78,7 +78,7 @@ function App() {
   const [mostrarPassword, setMostrarPassword] = useState(false)
   const [trabajador, setTrabajador] = useState<Trabajador | null>(null)
   const [token, setToken] = useState('')
-  const [vista, setVista] = useState<'inicio' | 'clientes' | 'prestamos' | 'gerencia'>('prestamos')
+  const [vista, setVista] = useState<'inicio' | 'clientes' | 'prestamos' | 'nuevo-prestamo' | 'gerencia'>('prestamos')
   const [clienteParaPrestamo, setClienteParaPrestamo] = useState<Cliente | null>(null)
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState('')
@@ -130,13 +130,13 @@ function App() {
             ) : <>
               <button type="button" className={vista === 'inicio' ? 'active' : ''} onClick={() => setVista('inicio')}><NavigationSymbol name="inicio" /> Inicio</button>
               <button type="button" className={vista === 'clientes' ? 'active' : ''} onClick={() => setVista('clientes')}><NavigationSymbol name="clientes" /> Clientes</button>
-              <button type="button" className={vista === 'prestamos' ? 'active' : ''} onClick={() => { setClienteParaPrestamo(null); setVista('prestamos') }}><NavigationSymbol name="prestamos" /> Préstamos</button>
+              <button type="button" className={vista === 'prestamos' || vista === 'nuevo-prestamo' ? 'active' : ''} onClick={() => { setClienteParaPrestamo(null); setVista('prestamos') }}><NavigationSymbol name="prestamos" /> Préstamos</button>
             </>}
           </nav>
           <button className="logout" onClick={() => { setTrabajador(null); setToken(''); setClienteParaPrestamo(null); setVista('inicio'); setCorreo(''); setPassword(''); setError('') }}>Salir de la cuenta</button>
         </aside>
         <section className="dashboard view-enter">
-          {esGerente ? <GerenciaPanel token={token} /> : vista === 'clientes' ? <ClientesPanel token={token} trabajador={trabajador} onNuevoPrestamo={cliente => { setClienteParaPrestamo(cliente); setVista('prestamos') }} /> : vista === 'prestamos' ? <PrestamosPanel token={token} trabajador={trabajador} clienteInicial={clienteParaPrestamo} /> : <>
+          {esGerente ? <GerenciaPanel token={token} /> : vista === 'clientes' ? <ClientesPanel token={token} trabajador={trabajador} onNuevoPrestamo={cliente => { setClienteParaPrestamo(cliente); setVista('nuevo-prestamo') }} /> : vista === 'prestamos' || vista === 'nuevo-prestamo' ? <PrestamosPanel key={vista} token={token} trabajador={trabajador} clienteInicial={clienteParaPrestamo} iniciarNuevo={vista === 'nuevo-prestamo'} /> : <>
           <div className="home-view">
             <section className="home-hero" aria-labelledby="home-title">
               <div className="home-hero-copy">
@@ -164,7 +164,7 @@ function App() {
                 <small>Busca por DNI o RUC y revisa su estado.</small>
                 <span className="action-arrow">Continuar <span aria-hidden="true">→</span></span>
               </button>
-              <button type="button" className="action-tile featured" onClick={() => { setClienteParaPrestamo(null); setVista('prestamos') }}>
+              <button type="button" className="action-tile featured" onClick={() => { setClienteParaPrestamo(null); setVista('nuevo-prestamo') }}>
                 <span className="action-symbol" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/><path d="m15 16 1.5 1.5L19 15"/></svg>
                 </span>

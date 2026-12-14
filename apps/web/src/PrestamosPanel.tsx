@@ -18,6 +18,34 @@ type EstadoFiltro = 'INICIAL' | 'TODOS' | 'HOY' | 'SEMANA' | EstadoPrestamoVisib
 type PaginaPrestamos = { fechaCorte:string; prestamos: PrestamoLista[]; total: number; pagina: number; porPagina: number; totalPaginas: number }
 
 const BASE = API_BASE
+type MedioPago = 'EFECTIVO' | 'YAPE' | 'TRANSFERENCIA' | 'TARJETA'
+const opcionesPago = {
+  EFECTIVO: { nombre: 'Efectivo', detalle: 'Recibido en caja', icono: 'S/' },
+  YAPE: { nombre: 'Yape', detalle: 'Billetera digital', icono: 'Yape' },
+  TRANSFERENCIA: { nombre: 'Transferencia', detalle: 'Operación bancaria', icono: '⇄' },
+  TARJETA: { nombre: 'Tarjeta', detalle: 'Crédito o débito', icono: '' },
+} satisfies Record<MedioPago, { nombre: string; detalle: string; icono: string }>
+
+function MediosPago<T extends MedioPago>({ grupo, opciones, medio, cambiar, ocupado }: {
+  grupo: string; opciones: readonly T[]; medio: T; cambiar: (medio: T) => void; ocupado: boolean
+}) {
+  return <fieldset className="medios-pago" disabled={ocupado}>
+    <legend>Medio de pago</legend>
+    <div className="medios-pago-opciones">
+      {opciones.map(opcion => {
+        const { nombre, detalle, icono } = opcionesPago[opcion]
+        return <label key={opcion}>
+          <input type="radio" name={grupo} value={opcion} checked={medio === opcion} onChange={() => cambiar(opcion)} />
+          <span className="medio-pago-opcion">
+            <span className={`medio-pago-icono medio-pago-${opcion.toLowerCase()}`} aria-hidden="true">{icono}</span>
+            <span><strong>{nombre}</strong><small>{detalle}</small></span>
+          </span>
+        </label>
+      })}
+    </div>
+  </fieldset>
+}
+
 const moneda = (v: string) => `S/ ${Number(v).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const fechaLocal = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' })
 const FACTORES_RUC = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]
@@ -198,8 +226,13 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
     high_risk: 'Mercado Pago rechazó el intento por seguridad. Revisa el motivo en su panel antes de intentar otro cobro.',
     max_attempts_exceeded: 'Mercado Pago detuvo los reintentos. Consulta el detalle en su panel antes de volver a intentar.',
     rejected_by_issuer: 'El emisor rechazó el pago. Consulta el motivo antes de iniciar otro intento.',
+    required_call_for_authorize: 'El banco requiere autorizar el pago. El titular debe verificar la operación con su banco.',
+    card_disabled: 'El emisor informó que la tarjeta está deshabilitada. El titular puede revisar si admite compras por internet.',
+    insufficient_amount: 'El emisor informó que el saldo o la línea de la tarjeta no alcanza para el pago.',
+    invalid_installments: 'Mercado Pago rechazó el número de cuotas elegido para la tarjeta.',
     amount_limit_exceeded: 'El importe quedó fuera del límite del medio elegido.',
     saldo_no_disponible: 'La cuota cambió después de iniciar el cobro. Revisa el saldo y el pago en Mercado Pago.',
+    solicitud_rechazada: 'Mercado Pago no pudo generar este enlace. Revisa los datos antes de preparar otro cobro.',
   }
 
   async function enviar(e: FormEvent) {
@@ -229,14 +262,17 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
   async function verificarImporte() {
     setOcupado(true); setError(''); setAviso('')
     try {
-      type Disponibilidad = { admiteImporte: boolean; minimo: number | null }
+      type Disponibilidad = { admiteImporte: boolean; minimo: number | null; metodos?: string[] }
       const resultado = await peticion<Record<typeof medio, Disponibilidad>>(
         `/api/prestamos/mercado-pago/consultar-importe?monto=${encodeURIComponent(monto)}`,
       )
       const datos = resultado[medio]
       const nombreMedio = medio === 'YAPE' ? 'Yape' : 'Tarjeta'
       const minimo = datos.minimo == null ? '' : ` Mínimo informado: ${moneda(String(datos.minimo))}.`
-      setAviso(`${nombreMedio}: ${datos.admiteImporte ? 'importe admitido por Mercado Pago.' : 'Mercado Pago no confirmó este importe.'}${minimo}`)
+      const visa = medio === 'TARJETA'
+        ? [datos.metodos?.includes('visa') && 'Visa crédito', datos.metodos?.includes('debvisa') && 'Visa débito'].filter(Boolean)
+        : []
+      setAviso(`${nombreMedio}: ${datos.admiteImporte ? 'importe admitido por Mercado Pago.' : 'Mercado Pago no confirmó este importe.'}${minimo}${visa.length ? ` Disponible: ${visa.join(' y ')}.` : ''}`)
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo consultar el importe.') }
     finally { setOcupado(false) }
   }
@@ -249,10 +285,8 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       <label htmlFor="mercado-orden-importe">Importe (S/)</label>
       <input id="mercado-orden-importe" type="number" min="0.01" max={saldo} step="0.01"
         value={monto} onChange={e => { setMonto(e.target.value); setAviso('') }} required disabled={ocupado} />
-      <label htmlFor="mercado-orden-medio">Medio de pago</label>
-      <select id="mercado-orden-medio" value={medio} disabled={ocupado} onChange={e => { setMedio(e.target.value as typeof medio); setAviso('') }}>
-        <option value="TARJETA">Tarjeta</option><option value="YAPE">Yape</option>
-      </select>
+      <MediosPago grupo="mercado-orden-medio" opciones={['TARJETA', 'YAPE']} medio={medio}
+        ocupado={ocupado} cambiar={opcion => { setMedio(opcion); setAviso('') }} />
     </>}
     {orden && <p role="status">
       {moneda(orden.monto)} · {orden.medio === 'YAPE' ? 'Yape' : 'Tarjeta'} · {{
@@ -260,17 +294,19 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       }[orden.estado]}
     </p>}
     {orden?.motivo && motivos[orden.motivo] && <p>{motivos[orden.motivo]}</p>}
+    {modo === 'produccion' && (orden?.medio ?? medio) === 'YAPE' && (!orden || orden.estado === 'PENDIENTE') &&
+      <p className="pago-guia-yape">En Mercado Pago, usa el celular asociado a tu Yape y completa la aprobación que solicite la pantalla. <a href="https://www.yape.com.pe/preguntas-frecuentes/compras-por-internet/como-apruebo-una-compra-por-internet-con-yape" target="_blank" rel="noopener noreferrer">Cómo aprobar la compra ↗</a></p>}
     {aviso && <p role="status">{aviso}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="pago-acciones">
       {(!orden || (orden.estado === 'PENDIENTE' && !orden.url)) &&
-        <button type="submit" className="refresh-list" disabled={ocupado}>{orden ? 'Recuperar enlace de la orden' : 'Generar enlace de pago'}</button>}
+        <button type="submit" className="refresh-list" disabled={ocupado}>{orden ? 'Recuperar enlace de la orden' : medio === 'YAPE' ? 'Generar enlace para Yape' : 'Generar enlace para tarjeta'}</button>}
       {!orden && <button type="button" className="refresh-list" disabled={ocupado || Number(monto) <= 0 || Number(monto) > saldo} onClick={() => void verificarImporte()}>Verificar importe</button>}
-      {orden?.estado === 'PENDIENTE' && orden.url && <a className="submit pago-enlace" href={orden.url} target="_blank" rel="noopener noreferrer">Abrir Mercado Pago ↗</a>}
+      {orden?.estado === 'PENDIENTE' && orden.url && <a className="submit pago-enlace" href={orden.url} target="_blank" rel="noopener noreferrer">{orden.medio === 'YAPE' ? 'Continuar con Yape ↗' : 'Continuar con tarjeta ↗'}</a>}
       <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>
         {orden?.estado === 'APLICADO' ? 'Ver comprobante' : 'Consultar estado'}
       </button>
-      {orden?.estado === 'RECHAZADO' && !['high_risk','max_attempts_exceeded','rejected_by_issuer'].includes(orden.motivo ?? '') &&
+      {orden?.estado === 'RECHAZADO' && !['high_risk', 'max_attempts_exceeded', 'rejected_by_issuer', 'required_call_for_authorize', 'card_disabled'].includes(orden.motivo ?? '') &&
         <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro importe</button>}
       {orden?.estado === 'APLICADO' && saldo > 0 &&
         <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro pago</button>}
@@ -279,7 +315,9 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
 }
 
 
-export default function PrestamosPanel({ token, trabajador, clienteInicial = null }: { token: string; trabajador: Trabajador; clienteInicial?: Cliente | null }) {
+export default function PrestamosPanel({ token, trabajador, clienteInicial = null, iniciarNuevo = false }: {
+  token: string; trabajador: Trabajador; clienteInicial?: Cliente | null; iniciarNuevo?: boolean
+}) {
   const [textoCliente, setTextoCliente] = useState(clienteInicial ? `${clienteInicial.apellidos}, ${clienteInicial.nombres} · ${rotuloDocumento(clienteInicial.documentoOperacion ?? elegirDocumento(clienteInicial, clienteInicial.numeroDocumento))}` : '')
   const [coincidencias, setCoincidencias] = useState<Cliente[]>([])
   const [clienteSeleccionado, setClienteSeleccionado] = useState<Cliente | null>(clienteInicial)
@@ -317,7 +355,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [estadoAplicado, setEstadoAplicado] = useState<EstadoFiltro>('INICIAL')
   const [filtroAgencia,setFiltroAgencia] = useState<'AUTO'|'PROPIA'|'TODAS'>('AUTO')
   const [agenciaAplicada,setAgenciaAplicada] = useState<'AUTO'|'PROPIA'|'TODAS'>('AUTO')
-  const [mostrarNuevo,setMostrarNuevo] = useState(Boolean(clienteInicial))
+  const [mostrarNuevo,setMostrarNuevo] = useState(iniciarNuevo || Boolean(clienteInicial))
   const [cuotaPago,setCuotaPago] = useState<Fila|null>(null)
   const [canalCobro, setCanalCobro] = useState<'manual' | 'enLinea'>('manual')
   const [montoPago,setMontoPago] = useState('')
@@ -346,6 +384,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   const [recargar, setRecargar] = useState(0)
   const [avisoPago, setAvisoPago] = useState('')
   const previewRef = useRef<HTMLElement | null>(null)
+  const tituloNuevoRef = useRef<HTMLHeadingElement | null>(null)
   const cerrarRef = useRef<HTMLButtonElement | null>(null)
   const encabezadoPagoRef = useRef<HTMLHeadingElement | null>(null)
   const scrollAnteriorRef = useRef(0)
@@ -445,6 +484,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   }
 
   useEffect(() => {
+    if (mostrarNuevo) return
     let cancelado = false
     async function cargarPrestamos() {
       setCargandoLista(true); setErrorLista('')
@@ -465,7 +505,11 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     void cargarPrestamos()
     return () => { cancelado = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, pagina, busquedaAplicada, estadoAplicado, agenciaAplicada, recargar])
+  }, [token, pagina, busquedaAplicada, estadoAplicado, agenciaAplicada, recargar, mostrarNuevo])
+
+  useEffect(() => {
+    if (mostrarNuevo) tituloNuevoRef.current?.focus()
+  }, [mostrarNuevo])
 
   useEffect(() => {
     if (preview) previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -486,10 +530,10 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     return () => window.removeEventListener('keydown', cerrarConEscape)
   }, [modalAbierto, contratoAbierto])
 
-  function mostrarCronograma(prestamo: Detalle) {
+  function mostrarCronograma(prestamo: Detalle, abrirContrato = false) {
     scrollAnteriorRef.current = window.scrollY
     setDetalle(prestamo)
-    setContratoAbierto(false)
+    setContratoAbierto(abrirContrato)
     setCuotaPago(null); setRecibo(null); setErrorPago('')
     setModalAbierto(true)
   }
@@ -518,9 +562,9 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
   async function confirmar() {
     if (!preview || ocupado || !window.confirm('¿Confirmas el registro del préstamo y de todas sus cuotas?')) return
     setOcupado(true); setError(''); setMensaje('')
-    let guardado: { id: string }
+    let guardado: { id: string; prestamo?: Detalle }
     try {
-      guardado = await peticion<{ id: string }>('/api/prestamos', { method: 'POST', body: JSON.stringify(formulario) })
+      guardado = await peticion<{ id: string; prestamo?: Detalle }>('/api/prestamos', { method: 'POST', body: JSON.stringify(formulario) })
     } catch (e) {
       // Si la red falla al guardar, el servidor podría haber recibido el POST.
       // Nunca hacer un reintento automático que podría duplicar el préstamo.
@@ -545,14 +589,14 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     setPlazoMeses(12)
     setFechaPrestamo(hoy)
     setPreview(null)
+    setMostrarNuevo(false)
     setMensaje('Préstamo guardado correctamente. El formulario quedó listo para una nueva atención.')
     setPagina(1); setBusquedaAplicada(''); setEstadoAplicado('INICIAL')
     setTextoBusqueda(''); setFiltroEstado('INICIAL'); setFiltroAgencia('AUTO'); setAgenciaAplicada('AUTO'); setRecargar(n => n + 1)
 
     try {
-      const resultado = await peticion<{ prestamo: Detalle }>(`/api/prestamos/${guardado.id}`)
-      mostrarCronograma(resultado.prestamo)
-      setContratoAbierto(true)
+      const prestamo = guardado.prestamo ?? (await peticion<{ prestamo: Detalle }>(`/api/prestamos/${guardado.id}`)).prestamo
+      mostrarCronograma(prestamo, true)
     } catch {
       // El préstamo YA está guardado: no mostrar un error falso de guardado.
       setMensaje('Préstamo guardado. No se pudo abrir el cronograma automáticamente; búscalo en el listado con «Ver cronograma».')
@@ -891,8 +935,8 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           <form className="pago-form" aria-label="Registro manual de pago" onSubmit={registrarPago}>
           <label htmlFor="pago-monto">Importe (S/)</label>
           <input id="pago-monto" type="number" min="0.01" step="0.01" max={((cuotaPago.saldoCuotaCentimos??0)+detalle.moraCentimos)/100} value={montoPago} onChange={e=>{setMontoPago(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/>
-          <label htmlFor="pago-medio">Medio de pago</label>
-          <select id="pago-medio" value={medioPago} onChange={e=>{setMedioPago(e.target.value as typeof medioPago);clavePago.current=crypto.randomUUID()}} disabled={ocupado}><option>EFECTIVO</option><option>YAPE</option><option>TRANSFERENCIA</option></select>
+          <MediosPago grupo="pago-medio" opciones={['EFECTIVO', 'YAPE', 'TRANSFERENCIA']} medio={medioPago}
+            ocupado={ocupado} cambiar={opcion => { setMedioPago(opcion); clavePago.current = crypto.randomUUID() }} />
           {medioPago!=='EFECTIVO'&&<><label htmlFor="pago-ref">Número de operación</label><input id="pago-ref" value={referencia} maxLength={100} onChange={e=>{setReferencia(e.target.value);clavePago.current=crypto.randomUUID()}} required disabled={ocupado}/></>}
           <p className="muted">Se aplica primero al capital de la cuota, luego al interés y finalmente a la mora. Sucursal receptora: {trabajador.agencia.nombre}.</p>
           {errorPago&&<p className="form-error" role="alert">{errorPago}</p>}
@@ -916,10 +960,8 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
             <label htmlFor="checkout-monto">Importe (S/)</label>
             <input id="checkout-monto" type="number" min="1" max={maximoCheckout} step="0.01"
               value={montoCheckout} onChange={e => setMontoCheckout(e.target.value)} disabled={ocupado} required />
-            <label htmlFor="checkout-medio">Medio de pago</label>
-            <select id="checkout-medio" value={medioCheckout} onChange={e => setMedioCheckout(e.target.value as typeof medioCheckout)} disabled={ocupado}>
-              <option value="TARJETA">Tarjeta de crédito o débito</option><option value="YAPE">Yape</option>
-            </select>
+            <MediosPago grupo="checkout-medio" opciones={['TARJETA', 'YAPE']} medio={medioCheckout}
+              ocupado={ocupado} cambiar={setMedioCheckout} />
             <label htmlFor="checkout-correo">Correo del cliente</label>
             <input id="checkout-correo" type="email" value={correoCheckout} onChange={e => setCorreoCheckout(e.target.value)} disabled={ocupado} required />
             <label htmlFor="checkout-celular">Celular del cliente</label>
@@ -960,10 +1002,13 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
     </div>
   }
 
-  return <div className="clientes-view prestamos-view">
-    <div className="eyebrow">MÓDULO DE PRÉSTAMOS</div>
-    <h1>Gestión de préstamos</h1>
-    <p className="muted">Registra créditos y consulta cronogramas de {trabajador.agencia.nombre}.</p>
+  return <div className={`clientes-view prestamos-view ${mostrarNuevo ? 'prestamo-nuevo-view' : 'prestamos-cartera-view'}`}>
+    {!mostrarNuevo ? <>
+      <header className="prestamos-cabecera">
+        <div><span className="eyebrow">{trabajador.agencia.nombre}</span><h1>Préstamos</h1></div>
+        <button type="button" className="submit" onClick={() => setMostrarNuevo(true)}>Nuevo préstamo <span aria-hidden="true">＋</span></button>
+      </header>
+      {mensaje && <div className="success-notice" role="status">{mensaje}</div>}
       <section className="client-card loan-list-card">
         <div className="client-card-header"><div><h2>Préstamos registrados</h2><p className="muted">Cartera del mes y morosos de tu sucursal · corte {hoy}. Busca clientes de otras agencias.</p></div><button type="button" className="refresh-list" onClick={() => setRecargar(n => n + 1)} disabled={cargandoLista}>Actualizar</button></div>
         <form className="loan-search-form" onSubmit={buscarPrestamos}>
@@ -980,8 +1025,10 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
         {avisoPago && <div className="success-notice" role="status">{avisoPago}</div>}
         {errorLista && <div className="form-error notice" role="alert">{errorLista}</div>}
         {cargandoLista ? <p className="muted">Cargando préstamos...</p> : prestamos.length ?
-          <div className="client-list">{prestamos.map(p => <div key={p.id} className={`client-row loan-row cartera-${p.color}`}>
-            <div><strong>{p.empresa ? `${p.empresa.razonSocial} · ` : ''}{p.cliente.apellidos}, {p.cliente.nombres}</strong><small>{p.tipoDocumentoOperacion ?? p.cliente.tipoDocumento} {p.numeroDocumentoOperacion ?? p.cliente.numeroDocumento} · {moneda(p.monto)} · {p.plazoMeses} cuotas</small><small>{p.agencia.nombre} · <span className={`cuota-estado estado-${p.estadoCalculado.toLowerCase()}`}>{({VIGENTE:p.color==='amarillo'?'Vence hoy':p.color==='verde'?'Vence esta semana':'Al día',MOROSO:'Moroso',EXTRAJUDICIAL:'Judicial',LIQUIDADO:'Pagado'} as const)[p.estadoCalculado]}</span>{p.cuotasVencidas > 0 ? ` · ${p.cuotasVencidas} cuotas vencidas` : ''}</small><small>Vencimiento: {p.proximoVencimiento??'—'} · Capital pendiente: {moneda(String(p.saldoCapitalCentimos/100))} · Mora: {moneda(String(p.moraCentimos/100))}</small></div>
+          <div className="client-list cartera-lista">{prestamos.map(p => <div key={p.id} className={`client-row loan-row cartera-${p.color}`}>
+            <div className="cartera-cliente"><strong>{p.empresa?.razonSocial ?? `${p.cliente.apellidos}, ${p.cliente.nombres}`}</strong><small>{p.tipoDocumentoOperacion ?? p.cliente.tipoDocumento} {p.numeroDocumentoOperacion ?? p.cliente.numeroDocumento} · {p.agencia.nombre}</small></div>
+            <div className="cartera-estado"><span className={`cuota-estado estado-${p.estadoCalculado.toLowerCase()}`}>{({VIGENTE:p.color==='amarillo'?'Vence hoy':p.color==='verde'?'Vence esta semana':'Al día',MOROSO:'Moroso',EXTRAJUDICIAL:'Judicial',LIQUIDADO:'Pagado'} as const)[p.estadoCalculado]}</span>{p.proximoVencimiento && <small>{p.proximoVencimiento}</small>}</div>
+            <div className="cartera-saldo"><small>Capital pendiente</small><strong>{moneda(String(p.saldoCapitalCentimos/100))}</strong>{p.moraCentimos > 0 && <small>Mora {moneda(String(p.moraCentimos/100))}</small>}</div>
             <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void verDetalle(p.id)}>Ver cronograma / pagos</button>
           </div>)}</div> : <p className="empty-list">No se encontraron préstamos con esos filtros.</p>}
         <div className="loan-pagination" aria-label="Paginación de préstamos">
@@ -993,14 +1040,17 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
           </div>
         </div>
       </section>
-    <div className="pago-acciones" style={{marginTop:16}}><button className="refresh-list" onClick={()=>setMostrarNuevo(x=>!x)}>{mostrarNuevo?'Ocultar formulario':'＋ Nuevo préstamo'}</button></div>
-    <div className="clients-grid" hidden={!mostrarNuevo}>
-      <section className="client-card">
-        <h2>Nuevo préstamo</h2>
-        <p className="muted">Revisa condiciones y cuotas antes de guardar.</p>
+    </> : <>
+      <header className="prestamos-cabecera">
+        <div><button type="button" className="schedule-back" disabled={ocupado} onClick={() => setMostrarNuevo(false)}>← Volver a préstamos</button>
+          <h1 ref={tituloNuevoRef} tabIndex={-1}>Nuevo préstamo</h1>
+        </div>
+      </header>
+      <section className="client-card prestamo-solicitud" aria-label="Solicitud de préstamo">
         <form className="document-form" onSubmit={simular}>
-          <label htmlFor="loanClienteBusqueda">Cliente registrado</label>
           <div className="loan-client-search">
+            {!clienteSeleccionado && <>
+            <label htmlFor="loanClienteBusqueda">Cliente registrado</label>
             <input
               id="loanClienteBusqueda"
               type="search"
@@ -1012,6 +1062,7 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
               aria-describedby="loanClienteAyuda"
             />
             <p id="loanClienteAyuda" className="loan-client-hint">Documento completo: búsqueda global. Nombre: clientes de tu agencia.</p>
+            </>}
             {buscandoCliente && !clienteSeleccionado && <p className="loan-client-feedback" role="status">Buscando en la base de datos...</p>}
             {errorCliente && <p className="form-error notice" role="alert">{errorCliente}</p>}
             {!clienteSeleccionado && textoCliente.trim().length >= 2 && !buscandoCliente && !errorCliente && coincidencias.length === 0 &&
@@ -1043,12 +1094,14 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
               </div>}
             </>}
           </div>
-          <label htmlFor="loanMonto">Capital solicitado (S/)</label>
+          <div className="prestamo-condiciones">
+          <div><label htmlFor="loanMonto">Capital solicitado (S/)</label>
           <input id="loanMonto" type="number" min="0.01" step="0.01" value={monto} onChange={e => { setMonto(e.target.value); invalidar() }} disabled={!puedeSolicitar} required />
-          <label htmlFor="loanPlazo">Plazo (meses)</label>
+          </div><div><label htmlFor="loanPlazo">Plazo (meses)</label>
           <input id="loanPlazo" type="number" min="1" step="1" value={plazoMeses} onChange={e => { setPlazoMeses(Number(e.target.value)); invalidar() }} disabled={!puedeSolicitar} required />
-          <label htmlFor="loanFecha">Fecha de préstamo</label>
+          </div><div><label htmlFor="loanFecha">Fecha de préstamo</label>
           <input id="loanFecha" type="date" value={fechaPrestamo} onChange={e => { setFechaPrestamo(e.target.value); invalidar() }} disabled={!puedeSolicitar} required />
+          </div></div>
           <button className="submit" type="submit" disabled={ocupado || !puedeSolicitar}>{ocupado ? 'Procesando...' : 'Calcular cronograma'} <span aria-hidden="true">→</span></button>
         </form>
         {preview && <div className="person-result">
@@ -1066,12 +1119,10 @@ export default function PrestamosPanel({ token, trabajador, clienteInicial = nul
         {mensaje && <div className="success-notice" role="status">{mensaje}</div>}
       </section>
 
-    </div>
     {preview && <section ref={previewRef} className="client-card schedule-section" aria-label="Vista previa del cronograma">
       <div className="client-card-header"><div><h2>Vista previa del cronograma</h2><p className="muted">No se almacenará hasta confirmar el préstamo.</p></div></div>
       <div className="schedule-scroll"><table className="schedule-table"><thead><tr><th>N.º</th><th>Vencimiento</th><th>Capital</th><th>Interés</th><th>Cuota</th><th>Saldo</th><th>Estado</th></tr></thead><tbody>{preview.cronograma.cuotas.map(f => <tr key={f.numeroCuota}><td>{f.numeroCuota}</td><td>{f.fechaVencimiento.slice(0, 10)}</td><td>{moneda(f.capital)}</td><td>{moneda(f.interes)}</td><td><strong>{moneda(f.montoCuota)}</strong></td><td>{moneda(f.saldoRestante)}</td><td><span className={`cuota-estado estado-${estadoVisible(f).toLowerCase()}`}>{estadoVisible(f)}</span></td></tr>)}</tbody></table></div>
     </section>}
-
-
+    </>}
   </div>
 }
