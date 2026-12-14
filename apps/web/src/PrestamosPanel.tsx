@@ -200,6 +200,8 @@ function MercadoPagoPrueba({ prestamoId, cuotaId, numeroCuota, saldo, peticion, 
 
 type ModoMercadoPago = 'prueba' | 'produccion' | 'preferences' | null
 type OrdenMercadoPago = {
+  id: string
+  cancelable: boolean
   estado: 'PENDIENTE' | 'APLICADO' | 'RECHAZADO' | 'REVISION'
   monto: string
   medio: 'TARJETA' | 'YAPE'
@@ -234,6 +236,8 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
     amount_limit_exceeded: 'El importe quedó fuera del límite del medio elegido.',
     saldo_no_disponible: 'La cuota cambió después de iniciar el cobro. Revisa el saldo y el pago en Mercado Pago.',
     solicitud_rechazada: 'Mercado Pago no pudo generar este enlace. Revisa los datos antes de preparar otro cobro.',
+    expired: 'El enlace venció. Puedes elegir el medio y generar uno nuevo.',
+    canceled: 'Mercado Pago cerró el enlace anterior.',
   }
 
   async function enviar(e: FormEvent) {
@@ -257,6 +261,26 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       if (!actual) setAviso('Esta cuota todavía no tiene una orden en Mercado Pago.')
       if (actual?.pagoId) await mostrarComprobante(actual.pagoId)
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo consultar Mercado Pago.') }
+    finally { setOcupado(false) }
+  }
+
+  async function cerrarEnlace() {
+    if (ocupado || !orden?.cancelable) return
+    setOcupado(true); setError(''); setAviso('')
+    try {
+      const actual = await peticion<OrdenMercadoPago>(`${consulta}/cancelar`, {
+        method: 'POST', body: JSON.stringify({ ordenId: orden.id }),
+      })
+      setOrden(actual)
+      if (actual.estado === 'RECHAZADO') {
+        consultarAlRegresar.current = false
+        setMonto(actual.monto)
+        setMedio(actual.medio)
+        setOrden(null)
+        setAviso('Mercado Pago cerró el enlace anterior. Elige el medio para generar otro.')
+      }
+      if (actual.pagoId) await mostrarComprobante(actual.pagoId)
+    } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo cerrar el enlace.') }
     finally { setOcupado(false) }
   }
 
@@ -305,10 +329,14 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
         ocupado={ocupado} cambiar={opcion => { setMedio(opcion); setAviso('') }} />
     </>}
     {orden && <p role="status">
-      {moneda(orden.monto)} · {orden.medio === 'YAPE' ? 'Yape' : 'Tarjeta'} · {{
-        PENDIENTE: 'Pago pendiente', APLICADO: 'Pago registrado', RECHAZADO: 'Pago rechazado o vencido', REVISION: 'Pago en revisión',
+      <strong>{orden.medio === 'YAPE' ? 'Enlace para Yape' : 'Enlace para tarjeta'}</strong> · {moneda(orden.monto)} · {{
+        PENDIENTE: 'Pendiente', APLICADO: 'Pago registrado',
+        RECHAZADO: orden.motivo === 'expired' ? 'Vencido' : orden.motivo === 'canceled' ? 'Cancelado' : 'Rechazado',
+        REVISION: 'Pago en revisión',
       }[orden.estado]}
     </p>}
+    {orden?.estado === 'PENDIENTE' && orden.cancelable &&
+      <p className="muted">Si el cliente quiere usar otro medio, cierra este enlace aquí y genera uno nuevo.</p>}
     {orden?.motivo && motivos[orden.motivo] && <p>{motivos[orden.motivo]}</p>}
     {modo === 'produccion' && (orden?.medio ?? medio) === 'YAPE' && (!orden || orden.estado === 'PENDIENTE') &&
       <p className="pago-guia-yape">En Mercado Pago, usa el celular asociado a tu Yape y completa la aprobación que solicite la pantalla. <a href="https://www.yape.com.pe/preguntas-frecuentes/compras-por-internet/como-apruebo-una-compra-por-internet-con-yape" target="_blank" rel="noopener noreferrer">Cómo aprobar la compra ↗</a></p>}
@@ -323,8 +351,10 @@ function MercadoPagoOrders({ prestamoId, cuotaId, numeroCuota, saldo, modo, inic
       <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void consultar()}>
         {orden?.estado === 'APLICADO' ? 'Ver comprobante' : 'Consultar estado'}
       </button>
+      {orden?.estado === 'PENDIENTE' && orden.cancelable &&
+        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => void cerrarEnlace()}>Cerrar enlace y cambiar medio</button>}
       {orden?.estado === 'RECHAZADO' && !['high_risk', 'max_attempts_exceeded', 'rejected_by_issuer', 'required_call_for_authorize', 'card_disabled'].includes(orden.motivo ?? '') &&
-        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro importe</button>}
+        <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setMonto(orden.monto); setMedio(orden.medio); setOrden(null); setError('') }}>Elegir medio y generar enlace nuevo</button>}
       {orden?.estado === 'APLICADO' && saldo > 0 &&
         <button type="button" className="refresh-list" disabled={ocupado} onClick={() => { setOrden(null); setError('') }}>Preparar otro pago</button>}
     </div>

@@ -17,7 +17,7 @@ import {
 } from './prontopaga.js';
 import type { CobroProntoPaga, MedioPago } from '../../../generated/prisma/client.js';
 import type { OrdenMercadoPago } from '../../../generated/prisma/client.js';
-import { configMercadoPagoOrders, crearOrdenMercadoPago, ErrorMercadoPagoOrders, firmaWebhookMercadoPago,
+import { cancelarOrdenMercadoPago, configMercadoPagoOrders, crearOrdenMercadoPago, ErrorMercadoPagoOrders, firmaWebhookMercadoPago,
   consultarImporteMercadoPago, leerOrdenMercadoPago, medioMercadoPago, prepararOrdenMercadoPago, resultadoOrden } from './mercado-pago-orders.js';
 
 const router = Router();
@@ -621,8 +621,16 @@ type ConfigOrders = NonNullable<ReturnType<typeof configMercadoPagoOrders>>;
 const nuevaOrden = solicitudPago.pick({ cuotaId: true, monto: true }).extend({ medio: medioMercadoPago }).strict();
 
 function verOrden(orden: OrdenMercadoPago, pagoId?: string) {
-  return { estado: orden.estado, monto: orden.monto.toFixed(2), medio: orden.medio, motivo: orden.motivo,
-    url: orden.estado === 'PENDIENTE' ? orden.url : null, pagoId };
+  return { id: orden.id, estado: orden.estado, monto: orden.monto.toFixed(2), medio: orden.medio, motivo: orden.motivo,
+    url: orden.estado === 'PENDIENTE' ? orden.url : null, cancelable: orden.estado === 'PENDIENTE' && Boolean(orden.proveedorId), pagoId };
+}
+
+function comprobarReusoOrden(orden: OrdenMercadoPago, receptor: ReceptorPago, medio: string, monto: number) {
+  if (orden.trabajadorId !== receptor.id) throw new ReglaNegocioError(409, 'Otro asesor está atendiendo esta orden.');
+  if (orden.estado === 'REVISION') throw new ReglaNegocioError(409, 'El cobro anterior está en revisión.');
+  if (orden.medio !== medio || centimos(orden.monto) !== monto) {
+    throw new ReglaNegocioError(409, 'Esta cuota tiene otro enlace pendiente. Consulta su estado o ciérralo antes de cambiar el medio o el importe.');
+  }
 }
 
 async function conciliarOrden(orden: OrdenMercadoPago, proveedor: Awaited<ReturnType<typeof leerOrdenMercadoPago>>) {
@@ -707,7 +715,7 @@ router.post('/:id/mercado-pago/ordenes', async (req, res, next) => {
       prestamoId: id.data, cuotaId, modo: config.modo, estado: { in: ['PENDIENTE', 'REVISION'] },
     } });
     if (pendiente) {
-      if (pendiente.trabajadorId !== receptor.id) throw new ReglaNegocioError(409, 'Otro asesor está atendiendo esta orden.');
+      comprobarReusoOrden(pendiente, receptor, medio, monto);
       res.json(verOrden(await iniciarOrdenPendiente(config, pendiente)));
       return;
     }
@@ -722,7 +730,7 @@ router.post('/:id/mercado-pago/ordenes', async (req, res, next) => {
         prestamoId: id.data, cuotaId, modo: config.modo, estado: { in: ['PENDIENTE', 'REVISION'] },
       } });
       if (existente) {
-        if (existente.trabajadorId !== receptor.id) throw new ReglaNegocioError(409, 'Otro asesor está atendiendo esta orden.');
+        comprobarReusoOrden(existente, receptor, medio, monto);
         return existente;
       }
       const hoy = fechaPeru();
@@ -740,6 +748,48 @@ router.post('/:id/mercado-pago/ordenes', async (req, res, next) => {
   } catch (error) {
     if (error instanceof ErrorMercadoPagoOrders || error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError')) {
       res.status(502).json({ message: 'Mercado Pago no respondió. Consulta el estado de la misma orden antes de reintentar.' });
+      return;
+    }
+    responderError(res, next, error);
+  }
+});
+
+router.post('/:id/cuotas/:cuotaId/mercado-pago/cancelar', async (req, res, next) => {
+  const config = configMercadoPagoOrders();
+  if (!config) { res.sendStatus(404); return; }
+  const parametros = z.object({ id: z.uuid(), cuotaId: z.uuid() }).safeParse(req.params);
+  const entrada = z.object({ ordenId: z.uuid() }).strict().safeParse(req.body);
+  if (!parametros.success || !entrada.success) { res.status(400).json({ message: 'Orden de pago inválida.' }); return; }
+  const { id, cuotaId } = parametros.data;
+  try {
+    const orden = await prisma.ordenMercadoPago.findFirst({ where: {
+      id: entrada.data.ordenId, prestamoId: id, cuotaId,
+      trabajadorId: res.locals.trabajador.id, modo: config.modo,
+    } });
+    if (!orden) { res.status(404).json({ message: 'No se encontró ese enlace de pago.' }); return; }
+    let actual = orden;
+    if (orden.estado === 'PENDIENTE' && orden.proveedorId) {
+      let proveedor = await leerOrdenMercadoPago(config, orden.proveedorId);
+      if (proveedor.external_reference !== orden.id) throw new ReglaNegocioError(409, 'La orden no corresponde al préstamo.');
+      if (['created', 'action_required'].includes(proveedor.status) && centimos(proveedor.total_paid_amount ?? '0') === 0) {
+        try {
+          proveedor = await cancelarOrdenMercadoPago(config, orden.proveedorId, orden.id);
+        } catch (error) {
+          if (!(error instanceof ErrorMercadoPagoOrders) || ![400, 409, 422].includes(error.http)) throw error;
+          // Un pago o vencimiento puede cambiar la orden entre la consulta y la cancelación.
+          proveedor = await leerOrdenMercadoPago(config, orden.proveedorId);
+        }
+      }
+      actual = await conciliarOrden(orden, proveedor);
+    }
+    if (actual.estado === 'PENDIENTE') {
+      throw new ReglaNegocioError(409, 'Mercado Pago aún no confirma el cierre del enlace. Consulta su estado antes de generar otro.');
+    }
+    const pago = actual.estado === 'APLICADO' ? await prisma.pago.findUnique({ where: { claveOperacion: actual.id } }) : null;
+    res.json(verOrden(actual, pago?.id));
+  } catch (error) {
+    if (error instanceof ErrorMercadoPagoOrders) {
+      res.status(502).json({ message: 'Mercado Pago no confirmó el cierre. Consulta el enlace antes de generar otro.' });
       return;
     }
     responderError(res, next, error);
@@ -765,7 +815,10 @@ router.get(['/:id/cuotas/:cuotaId/mercado-pago', '/:id/cuotas/:cuotaId/mercado-p
         throw new ReglaNegocioError(409, 'La orden devuelta no corresponde al préstamo.');
       }
       res.json({ estadoLocal: orden.estado, estadoProveedor: proveedor?.status ?? null,
-        motivoProveedor: proveedor?.status_detail ?? null });
+        motivoProveedor: proveedor?.status_detail ?? null,
+        admiteCerrarEnlace: orden.estado === 'PENDIENTE' && Boolean(proveedor &&
+          ['created', 'action_required'].includes(proveedor.status) && centimos(proveedor.total_paid_amount ?? '0') === 0),
+      });
       return;
     }
     const actual = orden.estado === 'PENDIENTE' && orden.proveedorId

@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { centimos } from './estados.js';
 
@@ -32,7 +32,7 @@ export class ErrorMercadoPagoOrders extends Error {
   constructor(readonly http: number) { super('Mercado Pago no pudo completar la solicitud.'); }
 }
 
-async function consultar(config: Config, path: string, alta?: { clave: string; cuerpo: unknown }) {
+async function consultar(config: Config, path: string, alta?: { clave: string; cuerpo?: unknown }) {
   const respuesta = await fetch(`https://api.mercadopago.com${path}`, {
     method: alta ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json',
@@ -134,6 +134,14 @@ export async function leerOrdenMercadoPago(config: Config, proveedorId: string) 
   const orden = interpretarOrden(config, await consultar(config, `/v1/orders/${id}`));
   if (orden.id !== id) throw new Error('Mercado Pago devolvió otra orden.');
   return orden;
+}
+
+export async function cancelarOrdenMercadoPago(config: Config, proveedorId: string, referencia: string) {
+  const id = idOrden.parse(proveedorId);
+  const hash = createHash('sha256').update(`cancel:${referencia}`).digest('hex');
+  const clave = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  await consultar(config, `/v1/orders/${id}/cancel`, { clave });
+  return leerOrdenMercadoPago(config, id);
 }
 
 export function resultadoOrden(orden: z.infer<typeof ordenApi>, monto: number, medio: MedioMercadoPago) {

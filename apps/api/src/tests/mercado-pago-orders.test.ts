@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { configMercadoPagoOrders, consultarImporteMercadoPago, crearOrdenMercadoPago, firmaWebhookMercadoPago,
+import { cancelarOrdenMercadoPago, configMercadoPagoOrders, consultarImporteMercadoPago, crearOrdenMercadoPago, firmaWebhookMercadoPago,
   leerOrdenMercadoPago, prepararOrdenMercadoPago, resultadoOrden } from '../modules/prestamos/mercado-pago-orders.js';
 
 const entorno = {
@@ -85,4 +85,25 @@ test('valida la firma de la notificación y rechaza un id alterado', () => {
   const hash = createHmac('sha256', config.secreto).update(`id:${id.toLowerCase()};request-id:${requestId};ts:${ts};`).digest('hex');
   assert.equal(firmaWebhookMercadoPago(config, id, requestId, `ts=${ts},v1=${hash}`), true);
   assert.equal(firmaWebhookMercadoPago(config, id + 'A', requestId, `ts=${ts},v1=${hash}`), false);
+});
+
+test('cierra el enlace con una clave independiente y verifica el resultado en Mercado Pago', async t => {
+  const claves: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, opciones?: RequestInit) => {
+    if (opciones?.method === 'POST') {
+      assert.equal(url, `https://api.mercadopago.com/v1/orders/${id}/cancel`);
+      assert.equal(opciones.body, undefined);
+      claves.push(new Headers(opciones.headers).get('X-Idempotency-Key')!);
+    } else {
+      assert.equal(url, `https://api.mercadopago.com/v1/orders/${id}`);
+    }
+    return Response.json({ ...orden, status: 'canceled', status_detail: 'canceled', total_paid_amount: '0.00', transactions: undefined });
+  });
+  for (let intento = 0; intento < 2; intento++) {
+    const cancelada = await cancelarOrdenMercadoPago(config, id, referencia);
+    assert.equal(resultadoOrden(cancelada, 500, 'YAPE').estado, 'RECHAZADO');
+  }
+  assert.match(claves[0], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(claves[0], referencia);
+  assert.equal(claves[0], claves[1]);
 });
