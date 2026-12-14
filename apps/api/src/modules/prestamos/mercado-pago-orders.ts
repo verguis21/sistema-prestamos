@@ -96,7 +96,6 @@ export async function prepararOrdenMercadoPago(config: Config, id: string, monto
       online: { success_url: config.retorno, pending_url: config.retorno, failure_url: config.retorno,
         auto_return: 'all', retries: { allowed: false } },
       payment_method: {
-        ...(medio === 'YAPE' ? { default_type: tipoCheckout(permitidos[0].payment_type_id) } : {}),
         not_allowed_types: tiposExcluidos.map(tipoCheckout),
         not_allowed_ids: idsExcluidos },
     },

@@ -56,7 +56,7 @@ test('no prepara un cobro por debajo del mínimo ni habilita reintentos de check
   const yape = await prepararOrdenMercadoPago(config, referencia, 100, 'YAPE');
   assert.ok(yape.ok);
   assert.deepEqual(yape.cuerpo.config.payment_method, {
-    default_type: 'bank_transfer', not_allowed_types: ['credit_card', 'debit_card'], not_allowed_ids: ['otro'],
+    not_allowed_types: ['credit_card', 'debit_card'], not_allowed_ids: ['otro'],
   });
 });
 
