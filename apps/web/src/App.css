@@ -353,7 +353,9 @@ body { color:var(--ink); background:var(--canvas); }
 
 /* Gerencia: primero dinero, luego volumen y riesgos. */
 .gerencia-view { max-width:1320px; }
-.gerencia-heading { margin-bottom:6px; }
+.gerencia-heading { margin-bottom:6px; flex-wrap:wrap; }
+.gerencia-heading label { display:grid; gap:5px; max-width:100%; font-size:14px; font-weight:600; }
+.gerencia-heading select { min-width:0; width:100%; max-width:300px; border:1px solid #aebfb6; border-radius:8px; padding:10px; font:inherit; color:inherit; background:white; }
 .gerencia-heading h1 { margin:10px 0 3px; }
 .gerencia-cutoff { color:#748576; margin:10px 0 21px; }
 .gerencia-grid.financial-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }

@@ -28,21 +28,29 @@ function contarClientes(clientes: ReadonlyMap<string, ReadonlySet<EstadoCartera>
   return conteo;
 }
 
-router.get("/resumen", async (_req, res, next) => {
+router.get("/resumen", async (req, res, next) => {
   try {
+    const agenciaId = req.query.agenciaId;
+    if (agenciaId !== undefined && (typeof agenciaId !== 'string' || !agenciaId.trim())) {
+      res.status(400).json({ message: 'Sucursal inválida.' });
+      return;
+    }
+    const where = agenciaId ? { agenciaId } : {};
     const hoy = fechaPeru();
     // Un solo recorrido de créditos/cuotas evita N consultas por cliente y estados desactualizados.
-    const [clientes, creditos, pagos, pagosPorAgencia, agencias] = await Promise.all([
-      prisma.cliente.count(),
+    const [totalClientes, creditos, pagos, pagosPorAgencia, agencias] = await Promise.all([
+      agenciaId ? 0 : prisma.cliente.count(),
       prisma.prestamo.findMany({
+        where,
         select: {
           id: true, clienteId: true, agenciaId: true, estado: true, monto: true, interesTotal: true, moraPendiente:true, moraCalculadaHasta:true, moraSuspendidaHasta:true,
           cuotas: { select: { fechaVencimiento: true, estado: true, montoCuota: true, capital: true, interes: true, capitalPagado:true, interesPagado:true } },
         },
       }),
-      prisma.pago.aggregate({_sum:{monto:true,capital:true,interes:true,mora:true}}),
-      prisma.pago.groupBy({by:['agenciaId'],_sum:{monto:true}}),
+      prisma.pago.aggregate({where,_sum:{monto:true,capital:true,interes:true,mora:true}}),
+      prisma.pago.groupBy({where,by:['agenciaId'],_sum:{monto:true}}),
       prisma.agencia.findMany({
+        where: agenciaId ? { id: agenciaId } : {},
         select: { id: true, nombre: true, clientesAtendidos: { select: { clienteId: true } } },
         orderBy: { nombre: 'asc' },
       }),
@@ -98,10 +106,16 @@ router.get("/resumen", async (_req, res, next) => {
       if (r.estadoCalculado === 'EXTRAJUDICIAL') capitalExtrajudicial += r.capitalDeCuotasPendientesCentimos;
     }
     const sol = (centimos: number) => (centimos / 100).toFixed(2);
+    const sucursal = agenciaId ? carteraPorAgencia.get(agenciaId) : undefined;
+    if (agenciaId && !sucursal) {
+      res.status(404).json({ message: 'Sucursal no encontrada.' });
+      return;
+    }
+    const clientes = sucursal?.clientes.size ?? totalClientes;
     const cobrosPorAgencia = new Map(pagosPorAgencia.map(p => [p.agenciaId, sol(centimos(p._sum.monto ?? 0))]));
     res.setHeader("Cache-Control", "no-store");
     res.json({
-      fechaCorte: hoy, alcance: 'TODAS_LAS_AGENCIAS',
+      fechaCorte: hoy, alcance: agenciaId ? 'AGENCIA' : 'TODAS_LAS_AGENCIAS',
       clientesUnicos: clientes, prestamosRegistrados: creditos.length,
       prestamosActivos: resumenEstados.VIGENTE + resumenEstados.MOROSO + resumenEstados.EXTRAJUDICIAL,
       prestamosCancelados: resumenEstados.LIQUIDADO,

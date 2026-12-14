@@ -44,6 +44,8 @@ export default function GerenciaPanel({ token }: { token: string }) {
   const [resumen, setResumen] = useState<Resumen | null>(null)
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState('')
+  const [agenciaId, setAgenciaId] = useState('')
+  const [opciones, setOpciones] = useState<Sucursal[]>([])
   const [recargar, setRecargar] = useState(0)
 
   useEffect(() => {
@@ -53,12 +55,18 @@ export default function GerenciaPanel({ token }: { token: string }) {
     async function cargar() {
       setCargando(true); setError('')
       try {
-        const response = await fetch(`${API}/api/gerencia/resumen`, {
+        const response = await fetch(`${API}/api/gerencia/resumen${agenciaId ? '?agenciaId=' + encodeURIComponent(agenciaId) : ''}`, {
           headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: controller.signal,
         })
         const json = await response.json()
         if (!response.ok) throw new Error(json.message ?? 'No se pudo consultar la cartera.')
-        if (vigente) setResumen(json as Resumen)
+        if (agenciaId && (json.alcance !== 'AGENCIA' || json.sucursales?.length !== 1 || json.sucursales[0].id !== agenciaId)) {
+          throw new Error('No se pudo confirmar el filtro de sucursal. Actualiza las cifras e inténtalo de nuevo.')
+        }
+        if (vigente) {
+          setResumen(json as Resumen)
+          if (!agenciaId) setOpciones(json.sucursales ?? [])
+        }
       } catch (e) {
         if (!vigente) return
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Error de conexión.')
@@ -74,15 +82,24 @@ export default function GerenciaPanel({ token }: { token: string }) {
       clearTimeout(timeout)
       controller.abort()
     }
-  }, [token, recargar])
+  }, [token, recargar, agenciaId])
 
   return <section className="gerencia-view">
     <div className="gerencia-heading">
       <div>
-        <span className="eyebrow">GERENCIA GENERAL / TODAS LAS AGENCIAS</span>
+        <span className="eyebrow">GERENCIA GENERAL</span>
         <h1>Estado de la cartera</h1>
         <p className="muted page-lead">Capital otorgado, deuda pendiente y cartera en riesgo.</p>
       </div>
+      <label>Sucursal
+        <select value={agenciaId} onChange={event => {
+          setResumen(null)
+          setAgenciaId(event.target.value)
+        }}>
+          <option value="">Todas las sucursales</option>
+          {opciones.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+        </select>
+      </label>
       <button type="button" className="refresh-list" disabled={cargando} onClick={() => setRecargar(v => v + 1)}>{cargando ? 'Consultando…' : '↻ Actualizar cifras'}</button>
     </div>
     {error && <div className="form-error" role="alert">{error}</div>}
@@ -95,13 +112,13 @@ export default function GerenciaPanel({ token }: { token: string }) {
         <Metrica principal tono="alerta" etiqueta="Cuotas vencidas por cobrar" cifra={dinero(resumen.importeCuotasVencidas)} aclaracion={`${entero(resumen.cuotasVencidas)} cuotas vencidas · capital e intereses`} />
         <Metrica principal tono="critico" etiqueta="Capital en judicial" cifra={dinero(resumen.capitalPrestamosExtrajudiciales)} aclaracion="Capital pendiente vinculado a cartera judicial" />
         <Metrica etiqueta="Capital con atraso" cifra={dinero(resumen.capitalPrestamosMorosos)} aclaracion="Capital pendiente de créditos con cuotas vencidas" tono="alerta" />
-        <Metrica etiqueta="Clientes únicos" cifra={entero(resumen.clientesUnicos)} aclaracion="Clientes registrados en toda la financiera" />
+        <Metrica etiqueta="Clientes únicos" cifra={entero(resumen.clientesUnicos)} aclaracion={agenciaId ? 'Clientes vinculados a esta sucursal' : 'Clientes registrados en toda la financiera'} />
         <Metrica etiqueta="Clientes morosos" cifra={entero(resumen.clientesPorEstado.MOROSO)} aclaracion="Con cuotas vencidas sin pagar" tono="alerta" />
         <Metrica etiqueta="Clientes judiciales" cifra={entero(resumen.clientesPorEstado.EXTRAJUDICIAL)} aclaracion="Judicial a los 360 días" tono="critico" />
       </div>
       {resumen.sucursales && <section className="gerencia-pending gerencia-sucursales" aria-labelledby="gerencia-sucursales">
         <h2 id="gerencia-sucursales">Cartera por sucursal</h2>
-        <p className="muted">El estado se calcula con los préstamos de cada sucursal. Un mismo cliente puede figurar en varias sucursales.</p>
+        <p className="muted">Cada préstamo se cuenta en la sucursal que lo otorgó y cada cobro en la que recibió el pago. Un mismo cliente puede figurar en varias sucursales.</p>
         <div className="gerencia-tabla-scroll" tabIndex={0} role="region" aria-labelledby="gerencia-sucursales">
           <table className="gerencia-tabla" aria-labelledby="gerencia-sucursales">
             <thead><tr><th scope="col">Sucursal</th><th scope="col">Clientes</th><th scope="col">Vigentes</th><th scope="col">Morosos</th><th scope="col">Judiciales</th><th scope="col">Capital desembolsado</th><th scope="col">Capital pendiente</th><th scope="col">Cobros recibidos</th></tr></thead>
@@ -111,9 +128,9 @@ export default function GerenciaPanel({ token }: { token: string }) {
               <td>{entero(sucursal.clientesPorEstado.MOROSO)}</td><td>{entero(sucursal.clientesPorEstado.EXTRAJUDICIAL)}</td>
               <td>{dinero(sucursal.capitalOtorgado)}</td><td>{dinero(sucursal.capitalPendiente)}</td><td>{dinero(sucursal.pagosRecibidos)}</td>
             </tr>)}</tbody>
-            <tfoot><tr><th scope="row">Total general</th><td>{entero(resumen.clientesUnicos)}</td><td>{entero(resumen.clientesPorEstado.VIGENTE)}</td>
+            {!agenciaId && <tfoot><tr><th scope="row">Total general</th><td>{entero(resumen.clientesUnicos)}</td><td>{entero(resumen.clientesPorEstado.VIGENTE)}</td>
               <td>{entero(resumen.clientesPorEstado.MOROSO)}</td><td>{entero(resumen.clientesPorEstado.EXTRAJUDICIAL)}</td>
-              <td>{dinero(resumen.capitalOtorgadoHistorico)}</td><td>{dinero(resumen.capitalPendienteProgramado)}</td><td>{dinero(resumen.pagosRecibidos)}</td></tr></tfoot>
+              <td>{dinero(resumen.capitalOtorgadoHistorico)}</td><td>{dinero(resumen.capitalPendienteProgramado)}</td><td>{dinero(resumen.pagosRecibidos)}</td></tr></tfoot>}
           </table>
         </div>
       </section>}
